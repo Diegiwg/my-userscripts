@@ -1,0 +1,16 @@
+# Node / ferramentas de build
+node_modules/
+.npm/
+*.log
+
+# Arquivos temporários do editor / SO
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Ambiente
+.venv/
+__pycache__/
+*.pyc
