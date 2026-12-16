@@ -97,6 +97,11 @@ All features are enabled by default and can be toggled independently in the scri
 - Panel inputs for **FPS**, **width (px)** and **max seconds** (validated/clamped), saved in `settings.gif` and applied to the next GIF generated.
 - Defaults remain 10 fps, 400 px, 5 seconds; lower values generate faster.
 
+### 16. Filename template
+
+- Panel text input stored in `settings.filenameTemplateStr`, supporting `{id}`, `{creator}` and `{date}` placeholders. Applied to MP4 and GIF downloads (including bulk download) after sanitizing illegal filename characters.
+- When the feature is disabled, filenames fall back to `{id}`.
+
 ## Compatibility
 
 `@grant none` — works in Tampermonkey, Violentmonkey, Greasemonkey and equivalent managers, with no `GM_*` APIs.

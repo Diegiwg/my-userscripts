@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.17.0
+// @version      0.18.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -51,6 +51,7 @@
     { id: 'bulkDownload', name: 'Bulk download', desc: 'Panel button to download all loaded posts as MP4' },
     { id: 'qualityChoice', name: 'MP4 quality choice', desc: 'Choose original, mobile or silent MP4 for downloads' },
     { id: 'gifOptions', name: 'GIF options', desc: 'Configure GIF fps, width and duration' },
+    { id: 'filenameTemplate', name: 'Filename template', desc: 'Customize download names with {id}, {creator}, {date}' },
   ];
 
   function loadSettings() {
@@ -61,6 +62,7 @@
       favorites: [],
       mp4Quality: 'original',
       gif: { fps: 10, maxWidth: 400, maxSeconds: 5 },
+      filenameTemplateStr: '{id}',
     };
     try {
       const raw = localStorage.getItem(CONFIG.storageKey);
@@ -800,6 +802,35 @@
     return base;
   }
 
+  function cardCreator(card) {
+    const el = card && card.querySelector(
+      '.userName, [class*="userName"], [class*="username"], a[href^="/users/"]');
+    return (el?.textContent || '').trim();
+  }
+
+  function sanitizeFilename(name) {
+    const cleaned = String(name)
+      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^\.+|\.+$/g, '');
+    return cleaned || 'redgifs';
+  }
+
+  function renderFilename(card, id) {
+    const template = settings.filenameTemplate ? (settings.filenameTemplateStr || '{id}') : '{id}';
+    const date = new Date();
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    const creator = cardCreator(card) || 'unknown';
+    const rendered = String(template)
+      .replace(/\{id\}/g, id)
+      .replace(/\{creator\}/g, creator)
+      .replace(/\{date\}/g, `${y}-${m}-${d}`);
+    return sanitizeFilename(rendered);
+  }
+
   async function fetchMp4Blob(url) {
     const response = await fetch(url, { credentials: 'omit' });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -1184,7 +1215,8 @@
     setButtonState(button, '...', true);
     try {
       const blob = await fetchMp4Blob(url);
-      const name = url.split('/').pop().replace(/\.mp4$/i, '');
+      const rawId = card.dataset.feedItemId || url.split('/').pop().replace(/\.mp4$/i, '').replace(/-(mobile|silent)$/i, '');
+      const name = renderFilename(card, rawId);
       if (kind === 'mp4') {
         saveBlob(blob, `${name}.mp4`);
         toast('MP4 downloaded (with audio)');
@@ -1741,17 +1773,17 @@
 
   async function bulkDownloadAll() {
     if (bulkRunning) return;
-    const urls = [];
+    const items = [];
     const seen = new Set();
     for (const card of document.querySelectorAll(CONFIG.cardSelector)) {
       if (/^feed-module-/.test(card.dataset.feedItemId || '')) continue;
       const url = mediaUrlForDownload(card);
       if (url && !seen.has(url)) {
         seen.add(url);
-        urls.push(url);
+        items.push({ url, card });
       }
     }
-    if (!urls.length) {
+    if (!items.length) {
       toast('No loaded posts found');
       return;
     }
@@ -1761,22 +1793,23 @@
     let done = 0;
     let failed = 0;
     try {
-      for (let i = 0; i < urls.length; i++) {
+      for (let i = 0; i < items.length; i++) {
         if (!settings.bulkDownload) {
           toast('Bulk download cancelled');
           break;
         }
-        if (button) button.textContent = `Downloading ${i + 1}/${urls.length}...`;
+        if (button) button.textContent = `Downloading ${i + 1}/${items.length}...`;
         try {
-          const url = urls[i];
+          const { url, card } = items[i];
           const blob = await fetchMp4Blob(url);
-          const name = url.split('/').pop().replace(/\.mp4$/i, '');
+          const rawId = card.dataset.feedItemId || url.split('/').pop().replace(/\.mp4$/i, '').replace(/-(mobile|silent)$/i, '');
+          const name = renderFilename(card, rawId);
           saveBlob(blob, `${name}.mp4`);
           done++;
         } catch (_) {
           failed++;
         }
-        if (i < urls.length - 1) {
+        if (i < items.length - 1) {
           await new Promise(resolve => window.setTimeout(resolve, CONFIG.bulkDelayMs));
         }
       }
@@ -1938,6 +1971,27 @@
     gifNote.textContent = 'Applied to the next GIF generated. Lower FPS/width/size is faster.';
     gifSection.appendChild(gifNote);
     container.appendChild(gifSection);
+
+    const filenameSection = document.createElement('div');
+    filenameSection.className = 'rgp-extra';
+    filenameSection.dataset.rgpExtra = 'filenameTemplate';
+    const filenameTitle = document.createElement('div');
+    filenameTitle.className = 'rgp-extra-title';
+    filenameTitle.textContent = 'Filename template';
+    const filenameInput = document.createElement('input');
+    filenameInput.type = 'text';
+    filenameInput.id = 'rgp-filename-input';
+    filenameInput.value = settings.filenameTemplateStr || '{id}';
+    filenameInput.placeholder = '{creator}-{id}';
+    filenameInput.addEventListener('input', () => {
+      settings.filenameTemplateStr = filenameInput.value;
+      saveSettings();
+    });
+    const filenameNote = document.createElement('div');
+    filenameNote.className = 'rgp-extra-note';
+    filenameNote.textContent = 'Placeholders: {id}, {creator}, {date}. Used for MP4 and GIF downloads.';
+    filenameSection.append(filenameTitle, filenameInput, filenameNote);
+    container.appendChild(filenameSection);
   }
 
   function buildPanel() {
