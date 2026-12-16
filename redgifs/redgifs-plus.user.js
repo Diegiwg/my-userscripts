@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.12.0
+// @version      0.13.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -28,6 +28,7 @@
     gif: { fps: 10, maxWidth: 400, maxSeconds: 5 },
     storageKey: 'rg-plus-settings-v1',
     lastPostKey: 'rg-plus-last-post',
+    viewedKey: 'rg-plus-viewed-v1',
   };
 
   // Feature registry. To add a new feature: register it here, implement the
@@ -44,6 +45,7 @@
     { id: 'tabShortcuts', name: 'Tab shortcuts', desc: 'Press 1/2 or [ ] to switch between For You and Trending' },
     { id: 'tagBlocklist', name: 'Tag / creator blocklist', desc: 'Hide posts matching tags or creators in your list' },
     { id: 'keywordFilter', name: 'Keyword filter', desc: 'Hide posts whose description/text contains any keyword' },
+    { id: 'markViewed', name: 'Mark as viewed', desc: 'Dims posts you have already opened/selected' },
   ];
 
   function loadSettings() {
@@ -266,6 +268,7 @@
     if (settings.rememberPosition && navState.selectedId) {
       try { localStorage.setItem(CONFIG.lastPostKey, navState.selectedId); } catch (_) {}
     }
+    if (settings.markViewed) markViewedCard(card);
     try {
       card.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
     } catch (_) {
@@ -694,6 +697,9 @@
     } else if (id === 'keywordFilter') {
       if (settings.keywordFilter) startKeywordFilter();
       else stopKeywordFilter();
+    } else if (id === 'markViewed') {
+      if (settings.markViewed) startViewed();
+      else stopViewed();
     }
     // Navigation is read directly in the keydown handler, no side effect here.
   }
@@ -1461,6 +1467,100 @@
   }
 
   // ------------------------------------------------------------------
+  // Mark as viewed
+  // ------------------------------------------------------------------
+  let viewedTimer = null;
+  let viewedObserver = null;
+  let viewedSet = null;
+
+  function getViewedSet() {
+    if (!viewedSet) {
+      try {
+        const raw = localStorage.getItem(CONFIG.viewedKey);
+        const list = raw ? JSON.parse(raw) : [];
+        viewedSet = new Set(Array.isArray(list) ? list : []);
+      } catch (_) {
+        viewedSet = new Set();
+      }
+    }
+    return viewedSet;
+  }
+
+  function saveViewedSet() {
+    try {
+      localStorage.setItem(CONFIG.viewedKey, JSON.stringify([...getViewedSet()]));
+    } catch (_) { /* storage unavailable */ }
+  }
+
+  function addViewed(id) {
+    if (!id) return;
+    const set = getViewedSet();
+    if (set.has(id)) return;
+    set.add(id);
+    if (set.size > 5000) {
+      const iterator = set.values();
+      while (set.size > 5000) set.delete(iterator.next().value);
+    }
+    saveViewedSet();
+  }
+
+  function markViewedCard(card) {
+    if (!settings.markViewed || !card) return;
+    const id = card.dataset.feedItemId;
+    if (!id) return;
+    addViewed(id);
+    card.setAttribute('data-rgp-viewed', '');
+  }
+
+  function ensureViewedStyle() {
+    if (document.getElementById('rgp-viewed-style')) return;
+    const style = document.createElement('style');
+    style.id = 'rgp-viewed-style';
+    style.textContent = `
+      [data-rgp-viewed]:not([data-rgpn-selected]):not(.GifPreview_isActive) {
+        opacity: .45 !important;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function sweepViewed() {
+    if (!settings.markViewed) return;
+    const active = document.querySelector('.GifPreview_isActive');
+    if (active && active.dataset.feedItemId) addViewed(active.dataset.feedItemId);
+    const set = getViewedSet();
+    for (const card of document.querySelectorAll(CONFIG.cardSelector)) {
+      if (/^feed-module-/.test(card.dataset.feedItemId || '')) continue;
+      if (set.has(card.dataset.feedItemId)) card.setAttribute('data-rgp-viewed', '');
+      else card.removeAttribute('data-rgp-viewed');
+    }
+  }
+
+  function startViewed() {
+    if (viewedTimer) return;
+    ensureViewedStyle();
+    viewedObserver = new MutationObserver(() => sweepViewed());
+    viewedObserver.observe(document.documentElement, { childList: true, subtree: true });
+    viewedTimer = window.setInterval(sweepViewed, CONFIG.downloadSweepMs);
+    sweepViewed();
+  }
+
+  function stopViewed() {
+    if (viewedTimer) {
+      window.clearInterval(viewedTimer);
+      viewedTimer = null;
+    }
+    if (viewedObserver) {
+      viewedObserver.disconnect();
+      viewedObserver = null;
+    }
+    for (const card of document.querySelectorAll('[data-rgp-viewed]')) {
+      card.removeAttribute('data-rgp-viewed');
+    }
+    document.getElementById('rgp-viewed-style')?.remove();
+  }
+
+  // ------------------------------------------------------------------
   // Control panel
   // ------------------------------------------------------------------
   function updateExtrasVisibility() {
@@ -1620,6 +1720,7 @@
     if (settings.copyUrl) startCopy();
     if (settings.tagBlocklist) startBlocklist();
     if (settings.keywordFilter) startKeywordFilter();
+    if (settings.markViewed) startViewed();
     restoreLastPosition();
   }
 

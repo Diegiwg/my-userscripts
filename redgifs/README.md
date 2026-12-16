@@ -69,6 +69,12 @@ All features are enabled by default and can be toggled independently in the scri
 - Adds a second textarea in the panel (one keyword/phrase per line) stored in `settings.keywords`.
 - Hides any card whose visible text contains a keyword, using `data-rgp-keyword-hidden` and its own style. Independent toggle.
 
+### 11. Mark as viewed
+
+- Tracks every selected/active post in `localStorage` (`rg-plus-viewed-v1`, capped at 5000 IDs).
+- Viewed cards get `data-rgp-viewed` and are dimmed (`opacity: .45`), except while they are the selected or active card so the current post stays bright.
+- Toggle off removes the dimming and attributes but keeps the viewed history.
+
 ## Compatibility
 
 `@grant none` — works in Tampermonkey, Violentmonkey, Greasemonkey and equivalent managers, with no `GM_*` APIs.
