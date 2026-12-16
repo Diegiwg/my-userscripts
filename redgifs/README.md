@@ -4,7 +4,7 @@ A single userscript for RedGifs with arrow-key post navigation and video autopla
 
 ## Features
 
-Both features are enabled by default and can be toggled independently in the script's control panel (the `R+` button at the bottom-right of the page). Settings are saved in `localStorage`.
+All features are enabled by default and can be toggled independently in the script's control panel (the `R+` button at the bottom-right of the page). Settings are saved in `localStorage`.
 
 ### 1. Arrow-key navigation
 
@@ -26,6 +26,11 @@ Both features are enabled by default and can be toggled independently in the scr
 - **MP4** downloads the direct file from `media.redgifs.com` — the original video, with its audio track.
 - **GIF** generates a silent, looping GIF in the browser (RedGifs has no server-side `.gif` variant). Defaults: 10 fps, 400 px wide, up to 5 seconds — change `CONFIG.gif` to adjust.
 - Button label changes to `...`, then `OK` or `ERR`, and a toast reports the result. The feature can be toggled off in the panel, which also removes the injected buttons.
+
+### 4. Hide ads & modules
+
+- Injects CSS that hides the `liveAdButton` (and its sidebar item) on posts, plus sponsored feed modules (`.FeedModule`, `[data-feed-item-id^="feed-module-"]`).
+- Toggling it off removes the style entirely.
 
 ## Compatibility
 

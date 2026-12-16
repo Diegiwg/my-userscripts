@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.5.0
+// @version      0.6.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -36,6 +36,7 @@
     { id: 'navigation', name: 'Arrow-key navigation', desc: 'Up/Down move between posts and center the selected one' },
     { id: 'autoplay', name: 'Autoplay + loop', desc: 'Videos start by themselves and loop, without clicking' },
     { id: 'download', name: 'Download media', desc: 'MP4 (with audio) or GIF (no audio) buttons on posts' },
+    { id: 'hideAds', name: 'Hide ads & modules', desc: 'Removes the live ad button and sponsored feed modules' },
   ];
 
   function loadSettings() {
@@ -369,8 +370,36 @@
     } else if (id === 'download') {
       if (settings.download) startDownloads();
       else stopDownloads();
+    } else if (id === 'hideAds') {
+      applyHideAds();
     }
     // Navigation is read directly in the keydown handler, no side effect here.
+  }
+
+  // ------------------------------------------------------------------
+  // Hide ads & feed modules
+  // ------------------------------------------------------------------
+  const HIDE_ADS_CSS = `
+    .FeedModule,
+    [data-feed-item-id^="feed-module-"],
+    li.sideBarItem:has(button.liveAdButton),
+    button.liveAdButton {
+      display: none !important;
+    }
+  `;
+
+  function applyHideAds() {
+    let style = document.getElementById('rgp-hide-ads-style');
+    if (!settings.hideAds) {
+      if (style) style.remove();
+      return;
+    }
+    if (!style) {
+      style = document.createElement('style');
+      style.id = 'rgp-hide-ads-style';
+      style.textContent = HIDE_ADS_CSS;
+      document.head.appendChild(style);
+    }
   }
 
   // ------------------------------------------------------------------
@@ -988,6 +1017,7 @@
     buildPanel();
     if (settings.autoplay) startAutoplay();
     if (settings.download) startDownloads();
+    if (settings.hideAds) applyHideAds();
   }
 
   if (document.readyState === 'loading') {
