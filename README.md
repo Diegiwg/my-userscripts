@@ -14,6 +14,7 @@ Personal collection of userscripts (Tampermonkey / Violentmonkey / Greasemonkey)
 
 - Script files end in `.user.js` so managers recognize them.
 - Every script declares `@name`, `@version`, `@description`, `@author`, `@match` and `@grant` in its header.
+- Scripts with `@updateURL`/`@downloadURL` update automatically; bump `@version` for every release.
 - Prefer `@grant none` when no special privileges are needed.
 - Commits use `feat:` / `fix:` / `docs:`, as in `my-skills`.
 - All code, docs and comments are written in English.

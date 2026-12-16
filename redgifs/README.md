@@ -34,6 +34,17 @@ https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/redgifs/redgifs-pl
 
 You can also import the local file from the Tampermonkey dashboard (`Utilities -> Import from file`).
 
+## Updates
+
+The script header has both `@updateURL` and `@downloadURL` pointing to the raw file above. The manager periodically reads `@version` from `@updateURL` and, when a newer version is published, downloads and installs the script from `@downloadURL` automatically. No manual reinstall is needed.
+
+Notes:
+
+- The `@version` in the header must be bumped on every change; otherwise the manager sees no update.
+- Checks happen on the manager's own schedule (Tampermonkey checks roughly once a day by default; it can be forced from the dashboard). Raw GitHub content is cached for up to 5 minutes, so a just-published release may take a few minutes to appear.
+- Install from the install URL (not from a local file import) so the manager associates the script with its update URLs.
+- To disable automatic updates, remove `@updateURL` from your local copy or turn off updates in the manager.
+
 ## Implementation notes
 
 - The site registers its own arrow-key handler on `window` (bubble phase) and scrolls `.previewFeed`. The script uses a capture-phase listener with `preventDefault()` + `stopImmediatePropagation()` to take precedence.

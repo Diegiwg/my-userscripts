@@ -1,13 +1,15 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.3.0
+// @version      0.3.1
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
 // @match        https://redgifs.com/*
 // @icon         https://www.redgifs.com/favicon-32x32.png
 // @license      MIT
+// @updateURL    https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/redgifs/redgifs-plus.user.js
+// @downloadURL  https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/redgifs/redgifs-plus.user.js
 // @grant        none
 // @run-at       document-idle
 // ==/UserScript==
