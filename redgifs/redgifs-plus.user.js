@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.6.0
+// @version      0.7.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -37,6 +37,7 @@
     { id: 'autoplay', name: 'Autoplay + loop', desc: 'Videos start by themselves and loop, without clicking' },
     { id: 'download', name: 'Download media', desc: 'MP4 (with audio) or GIF (no audio) buttons on posts' },
     { id: 'hideAds', name: 'Hide ads & modules', desc: 'Removes the live ad button and sponsored feed modules' },
+    { id: 'shortcuts', name: 'Extra shortcuts', desc: 'J/K posts, Enter open, C copy link, M mute, Space play/pause, F fullscreen, ? help' },
   ];
 
   function loadSettings() {
@@ -118,6 +119,22 @@
         font: 12px 'DM Sans', sans-serif; pointer-events: none;
         box-shadow: 0 6px 24px rgba(0,0,0,.6);
       }
+      #rgp-help {
+        position: fixed; inset: 0; z-index: 2147483647;
+        display: flex; align-items: center; justify-content: center;
+        background: rgba(0,0,0,.6);
+      }
+      #rgp-help[hidden] { display: none; }
+      .rgp-help-box {
+        min-width: 300px; max-width: calc(100vw - 32px);
+        background: #1b1b1d; color: #eee; border: 1px solid #333;
+        border-radius: 12px; padding: 16px 18px; box-shadow: 0 12px 40px rgba(0,0,0,.7);
+        font: 13px 'DM Sans', sans-serif;
+      }
+      .rgp-help-title { color: #ebfa63; font-weight: 700; font-size: 15px; margin-bottom: 10px; }
+      .rgp-help-row { display: flex; gap: 12px; padding: 5px 0; border-top: 1px solid #2b2b2e; }
+      .rgp-help-key { min-width: 110px; color: #ebfa63; font-family: monospace; font-size: 12px; }
+      .rgp-help-desc { color: #ddd; }
     `;
     document.head.appendChild(style);
   }
@@ -145,6 +162,11 @@
   function isEditable(el) {
     return el instanceof Element &&
       !!el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
+  }
+
+  function isInteractive(el) {
+    return el instanceof Element &&
+      !!el.closest('button, a, input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="button"]');
   }
 
   function ancestors(el) {
@@ -294,16 +316,218 @@
     select(cards[next < 0 ? 0 : next]);
   }
 
+  // ------------------------------------------------------------------
+  // Extra shortcuts
+  // ------------------------------------------------------------------
+  function activeVideo() {
+    const card = navState.selectedId
+      ? [...document.querySelectorAll(CONFIG.cardSelector)]
+          .find(c => c.dataset.feedItemId === navState.selectedId)
+      : null;
+    const active = document.querySelector('.GifPreview_isActive');
+    for (const el of [card, active]) {
+      if (!el) continue;
+      const video = el.querySelector('video');
+      if (video) return video;
+    }
+    return document.querySelector('video');
+  }
+
+  function selectedPostId() {
+    return navState.selectedId ||
+      document.querySelector('.GifPreview_isActive')?.dataset.feedItemId ||
+      document.querySelector('[data-rgpn-selected]')?.dataset.feedItemId ||
+      null;
+  }
+
+  function openSelected() {
+    const id = selectedPostId();
+    if (!id) {
+      toast('No post selected');
+      return;
+    }
+    location.href = `${location.origin}/watch/${id}`;
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      try {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        const ok = document.execCommand('copy');
+        area.remove();
+        return ok;
+      } catch (_) {
+        return false;
+      }
+    }
+  }
+
+  async function copySelectedLink() {
+    const id = selectedPostId();
+    if (!id) {
+      toast('No post selected');
+      return;
+    }
+    const url = `${location.origin}/watch/${id}`;
+    toast((await copyText(url)) ? 'Link copied' : 'Could not copy link');
+  }
+
+  function toggleMute() {
+    const video = activeVideo();
+    if (!video) {
+      toast('No video found');
+      return;
+    }
+    video.muted = !video.muted;
+    if (!video.muted) video.volume = 1;
+    toast(video.muted ? 'Muted' : 'Unmuted');
+  }
+
+  function togglePlay() {
+    const video = activeVideo();
+    if (!video) {
+      toast('No video found');
+      return;
+    }
+    if (video.paused) {
+      if (video.dataset) video.dataset.rgpUserPaused = '0';
+      video.play().catch(() => {});
+    } else {
+      // Mark it so the autoplay sweep does not immediately resume it.
+      if (video.dataset) video.dataset.rgpUserPaused = '1';
+      video.pause();
+    }
+  }
+
+  function toggleFullscreen() {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+      return;
+    }
+    const video = activeVideo();
+    const target = (video && (video.closest('.GifPreview') || video.closest('.Player') || video)) ||
+      document.querySelector('.GifPreview_isActive') ||
+      document.querySelector('[data-rgpn-selected]') ||
+      document.documentElement;
+    if (target && typeof target.requestFullscreen === 'function') {
+      target.requestFullscreen().catch(() => {});
+    }
+  }
+
+  const HELP_ROWS = [
+    ['Up / Down or K / J', 'Previous / next post'],
+    ['Enter', 'Open selected post'],
+    ['C', 'Copy selected post link'],
+    ['M', 'Mute / unmute active video'],
+    ['Space', 'Play / pause active video'],
+    ['F', 'Fullscreen active post'],
+    ['?', 'Toggle this help'],
+    ['Esc', 'Close this help'],
+  ];
+
+  function ensureHelpOverlay() {
+    if (document.getElementById('rgp-help')) return;
+    const overlay = document.createElement('div');
+    overlay.id = 'rgp-help';
+    overlay.hidden = true;
+    const box = document.createElement('div');
+    box.className = 'rgp-help-box';
+    const title = document.createElement('div');
+    title.className = 'rgp-help-title';
+    title.textContent = 'RedGifs Plus - shortcuts';
+    box.appendChild(title);
+    for (const [keys, desc] of HELP_ROWS) {
+      const row = document.createElement('div');
+      row.className = 'rgp-help-row';
+      const key = document.createElement('span');
+      key.className = 'rgp-help-key';
+      key.textContent = keys;
+      const text = document.createElement('span');
+      text.className = 'rgp-help-desc';
+      text.textContent = desc;
+      row.append(key, text);
+      box.appendChild(row);
+    }
+    overlay.appendChild(box);
+    overlay.addEventListener('click', () => {
+      overlay.hidden = true;
+    });
+    document.body.appendChild(overlay);
+  }
+
+  function toggleHelp(force) {
+    ensureHelpOverlay();
+    const overlay = document.getElementById('rgp-help');
+    overlay.hidden = force === undefined ? !overlay.hidden : !force;
+  }
+
   // The site registers its own Up/Down handler on window (bubble phase) and
   // scrolls the feed. We capture first and stop that handler from running.
   window.addEventListener('keydown', event => {
-    if (!settings.navigation) return;
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
     if (isEditable(event.target)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    move(event.key === 'ArrowDown' ? 1 : -1);
+    const help = document.getElementById('rgp-help');
+    const helpOpen = help && !help.hidden;
+    if (event.key === 'Escape' && helpOpen) {
+      event.preventDefault();
+      help.hidden = true;
+      return;
+    }
+    if (helpOpen) return;
+
+    if (settings.navigation && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      move(event.key === 'ArrowDown' ? 1 : -1);
+      return;
+    }
+
+    if (!settings.shortcuts) return;
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (isInteractive(event.target)) return;
+    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+
+    if (key === '?') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      toggleHelp();
+      return;
+    }
+    if (event.shiftKey) return;
+
+    if ((key === 'j' || key === 'k') && settings.navigation) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      move(key === 'j' ? 1 : -1);
+    } else if (key === 'Enter') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      openSelected();
+    } else if (key === 'c') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      copySelectedLink();
+    } else if (key === 'm') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      toggleMute();
+    } else if (key === ' ') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      togglePlay();
+    } else if (key === 'f') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      toggleFullscreen();
+    }
   }, { capture: true });
 
   // ------------------------------------------------------------------
@@ -331,6 +555,7 @@
     // RedGifs' player can have a 0x0 rect (CSS) even while active, so viewport
     // visibility is not a valid criterion here - only the paused state is.
     if (!video.isConnected || !video.paused) return;
+    if (video.dataset && video.dataset.rgpUserPaused === '1') return;
     try {
       const result = video.play();
       if (result && typeof result.catch === 'function') result.catch(() => {});
@@ -372,6 +597,8 @@
       else stopDownloads();
     } else if (id === 'hideAds') {
       applyHideAds();
+    } else if (id === 'shortcuts') {
+      if (!settings.shortcuts) toggleHelp(false);
     }
     // Navigation is read directly in the keydown handler, no side effect here.
   }

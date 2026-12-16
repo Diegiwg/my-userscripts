@@ -32,6 +32,17 @@ All features are enabled by default and can be toggled independently in the scri
 - Injects CSS that hides the `liveAdButton` (and its sidebar item) on posts, plus sponsored feed modules (`.FeedModule`, `[data-feed-item-id^="feed-module-"]`).
 - Toggling it off removes the style entirely.
 
+### 5. Extra shortcuts
+
+- `↑`/`↓` or `K`/`J` — previous / next post (J/K require navigation enabled)
+- `Enter` — open the selected post (`/watch/<id>`)
+- `C` — copy the selected post link
+- `M` — mute / unmute the active video
+- `Space` — play / pause the active video (an explicit pause is remembered, so the autoplay sweep will not resume it)
+- `F` — fullscreen the active post
+- `?` — toggle a shortcut help overlay (`Esc` or click to close)
+- Shortcuts are ignored while typing in fields, on focused buttons/links, or with Ctrl/Alt/Meta held.
+
 ## Compatibility
 
 `@grant none` — works in Tampermonkey, Violentmonkey, Greasemonkey and equivalent managers, with no `GM_*` APIs.
