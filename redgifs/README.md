@@ -112,6 +112,11 @@ All features are enabled by default and can be toggled independently in the scri
 - When enabled, turns off looping for videos and moves to the next post when the active video fires `ended`.
 - Restores looping when disabled (if autoplay is on). Works with or without the autoplay feature.
 
+### 19. Pause inactive videos
+
+- Only videos in the active (`.GifPreview_isActive`) or selected post are allowed to play; any other `<video>` is paused by a MutationObserver + 500 ms sweep.
+- The autoplay sweep skips paused-inactive videos, so they are not resumed until they become active/selected.
+
 ## Compatibility
 
 ## Compatibility

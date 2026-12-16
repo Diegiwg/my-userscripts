@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.20.0
+// @version      0.21.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -54,6 +54,7 @@
     { id: 'filenameTemplate', name: 'Filename template', desc: 'Customize download names with {id}, {creator}, {date}' },
     { id: 'trimClip', name: 'Trim / clip', desc: 'Set a start and end time range for the GIF' },
     { id: 'autoAdvance', name: 'Auto-advance', desc: 'Move to the next post when the video ends (loop off)' },
+    { id: 'pauseInactive', name: 'Pause inactive videos', desc: 'Only play the active/selected post; pause the rest' },
   ];
 
   function loadSettings() {
@@ -678,10 +679,56 @@
     } catch (_) { /* autoplay blocked for now; the next sweep will retry */ }
   }
 
+  function isPlaybackVideo(video) {
+    const card = video.closest(CONFIG.cardSelector);
+    if (!card) return true;
+    if (card.classList.contains('GifPreview_isActive')) return true;
+    if (card.hasAttribute(CONFIG.selectedAttr)) return true;
+    if (navState.selectedId && card.dataset.feedItemId === navState.selectedId) return true;
+    return false;
+  }
+
   function sweepVideos() {
     for (const video of document.querySelectorAll('video')) {
       patchVideo(video);
+      if (settings.pauseInactive && !isPlaybackVideo(video)) {
+        if (!video.paused) {
+          try { video.pause(); } catch (_) {}
+        }
+        continue;
+      }
       tryPlay(video);
+    }
+  }
+
+  let pauseTimer = null;
+  let pauseObserver = null;
+
+  function sweepPauseInactive() {
+    if (!settings.pauseInactive) return;
+    for (const video of document.querySelectorAll('video')) {
+      if (!isPlaybackVideo(video) && !video.paused) {
+        try { video.pause(); } catch (_) {}
+      }
+    }
+  }
+
+  function startPauseInactive() {
+    if (pauseTimer) return;
+    pauseObserver = new MutationObserver(() => sweepPauseInactive());
+    pauseObserver.observe(document.documentElement, { childList: true, subtree: true });
+    pauseTimer = window.setInterval(sweepPauseInactive, CONFIG.autoplayIntervalMs);
+    sweepPauseInactive();
+  }
+
+  function stopPauseInactive() {
+    if (pauseTimer) {
+      window.clearInterval(pauseTimer);
+      pauseTimer = null;
+    }
+    if (pauseObserver) {
+      pauseObserver.disconnect();
+      pauseObserver = null;
     }
   }
 
@@ -782,6 +829,9 @@
     } else if (id === 'autoAdvance') {
       if (settings.autoAdvance) startAutoAdvance();
       else stopAutoAdvance();
+    } else if (id === 'pauseInactive') {
+      if (settings.pauseInactive) startPauseInactive();
+      else stopPauseInactive();
     }
     // Navigation is read directly in the keydown handler, no side effect here.
   }
@@ -2209,6 +2259,7 @@
     if (settings.markViewed) startViewed();
     if (settings.localFavorites) startFavorites();
     if (settings.autoAdvance) startAutoAdvance();
+    if (settings.pauseInactive) startPauseInactive();
     restoreLastPosition();
   }
 
