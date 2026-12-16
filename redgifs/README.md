@@ -122,6 +122,11 @@ All features are enabled by default and can be toggled independently in the scri
 - Press `L` to open the selected post in a fullscreen overlay with a native `<video controls>` player loaded from the direct MP4 URL.
 - While open: `↑`/`↓` or `J`/`K` move between posts and update the lightbox media; `Esc` or `L` closes it (`×` button and backdrop click also close). Disabling the feature closes any open lightbox.
 
+### 21. Volume memory
+
+- Stores `{ muted, volume }` in `localStorage` (`rg-plus-volume-v1`), saved on any `volumechange` event and from the `M` mute shortcut.
+- New videos receive the saved mute/volume values when patched. Defaults to muted at full volume. The lightbox player is excluded from the autoplay/volume sweeps.
+
 ## Compatibility
 
 ## Compatibility

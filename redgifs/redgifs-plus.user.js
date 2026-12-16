@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.22.0
+// @version      0.23.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -30,6 +30,7 @@
     storageKey: 'rg-plus-settings-v1',
     lastPostKey: 'rg-plus-last-post',
     viewedKey: 'rg-plus-viewed-v1',
+    volumeKey: 'rg-plus-volume-v1',
   };
 
   // Feature registry. To add a new feature: register it here, implement the
@@ -56,6 +57,7 @@
     { id: 'autoAdvance', name: 'Auto-advance', desc: 'Move to the next post when the video ends (loop off)' },
     { id: 'pauseInactive', name: 'Pause inactive videos', desc: 'Only play the active/selected post; pause the rest' },
     { id: 'lightbox', name: 'Lightbox preview', desc: 'Open the selected post in a fullscreen player (L)' },
+    { id: 'volumeMemory', name: 'Volume memory', desc: 'Remember mute/volume across posts and reloads' },
   ];
 
   function loadSettings() {
@@ -486,6 +488,7 @@
     }
     video.muted = !video.muted;
     if (!video.muted) video.volume = 1;
+    rememberVideoVolume(video);
     toast(video.muted ? 'Muted' : 'Unmuted');
   }
 
@@ -713,7 +716,52 @@
     video.setAttribute('muted', '');
     video.setAttribute('playsinline', '');
     video.setAttribute('autoplay', '');
+    applyVolumePreference(video);
   }
+
+  let volumeState = null;
+
+  function getVolumeState() {
+    if (!volumeState) {
+      try {
+        const raw = localStorage.getItem(CONFIG.volumeKey);
+        const parsed = raw ? JSON.parse(raw) : null;
+        volumeState = parsed && typeof parsed.muted === 'boolean'
+          ? { muted: parsed.muted, volume: Math.min(1, Math.max(0, Number(parsed.volume) || 1)) }
+          : { muted: true, volume: 1 };
+      } catch (_) {
+        volumeState = { muted: true, volume: 1 };
+      }
+    }
+    return volumeState;
+  }
+
+  function saveVolumeState() {
+    try {
+      localStorage.setItem(CONFIG.volumeKey, JSON.stringify(getVolumeState()));
+    } catch (_) { /* storage unavailable */ }
+  }
+
+  function rememberVideoVolume(video) {
+    if (!settings.volumeMemory || !video) return;
+    const state = getVolumeState();
+    state.muted = !!video.muted;
+    state.volume = Math.min(1, Math.max(0, Number(video.volume)));
+    saveVolumeState();
+  }
+
+  function applyVolumePreference(video) {
+    if (!settings.volumeMemory || !video) return;
+    const state = getVolumeState();
+    video.muted = state.muted;
+    video.volume = state.volume;
+  }
+
+  document.addEventListener('volumechange', event => {
+    if (event.target instanceof HTMLVideoElement && settings.volumeMemory) {
+      rememberVideoVolume(event.target);
+    }
+  }, true);
 
   function tryPlay(video) {
     // RedGifs' player can have a 0x0 rect (CSS) even while active, so viewport
@@ -737,6 +785,7 @@
 
   function sweepVideos() {
     for (const video of document.querySelectorAll('video')) {
+      if (video.id === 'rgp-lb-video') continue;
       patchVideo(video);
       if (settings.pauseInactive && !isPlaybackVideo(video)) {
         if (!video.paused) {
@@ -754,6 +803,7 @@
   function sweepPauseInactive() {
     if (!settings.pauseInactive) return;
     for (const video of document.querySelectorAll('video')) {
+      if (video.id === 'rgp-lb-video') continue;
       if (!isPlaybackVideo(video) && !video.paused) {
         try { video.pause(); } catch (_) {}
       }
@@ -809,6 +859,7 @@
   function sweepAutoAdvance() {
     if (!settings.autoAdvance) return;
     for (const video of document.querySelectorAll('video')) {
+      if (video.id === 'rgp-lb-video') continue;
       if (video.dataset.rgpAdvance !== '1') {
         video.dataset.rgpAdvance = '1';
         video.addEventListener('ended', onVideoEnded);
@@ -881,6 +932,13 @@
       else stopPauseInactive();
     } else if (id === 'lightbox') {
       if (!settings.lightbox) closeLightbox();
+    } else if (id === 'volumeMemory') {
+      if (settings.volumeMemory) {
+        for (const video of document.querySelectorAll('video')) {
+          if (video.id === 'rgp-lb-video') continue;
+          applyVolumePreference(video);
+        }
+      }
     }
     // Navigation is read directly in the keydown handler, no side effect here.
   }
