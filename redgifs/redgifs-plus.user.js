@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.14.0
+// @version      0.15.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -25,6 +25,7 @@
     wrapWhenNoMore: true,
     autoplayIntervalMs: 500,
     downloadSweepMs: 1000,
+    bulkDelayMs: 600,
     gif: { fps: 10, maxWidth: 400, maxSeconds: 5 },
     storageKey: 'rg-plus-settings-v1',
     lastPostKey: 'rg-plus-last-post',
@@ -47,6 +48,7 @@
     { id: 'keywordFilter', name: 'Keyword filter', desc: 'Hide posts whose description/text contains any keyword' },
     { id: 'markViewed', name: 'Mark as viewed', desc: 'Dims posts you have already opened/selected' },
     { id: 'localFavorites', name: 'Local favorites', desc: 'Star posts and keep a local saved list in the panel' },
+    { id: 'bulkDownload', name: 'Bulk download', desc: 'Panel button to download all loaded posts as MP4' },
   ];
 
   function loadSettings() {
@@ -1713,6 +1715,64 @@
   }
 
   // ------------------------------------------------------------------
+  // Bulk download
+  // ------------------------------------------------------------------
+  let bulkRunning = false;
+
+  async function bulkDownloadAll() {
+    if (bulkRunning) return;
+    const urls = [];
+    const seen = new Set();
+    for (const card of document.querySelectorAll(CONFIG.cardSelector)) {
+      if (/^feed-module-/.test(card.dataset.feedItemId || '')) continue;
+      const url = mediaUrlFromCard(card);
+      if (url && !seen.has(url)) {
+        seen.add(url);
+        urls.push(url);
+      }
+    }
+    if (!urls.length) {
+      toast('No loaded posts found');
+      return;
+    }
+    const button = document.getElementById('rgp-bulk-btn');
+    bulkRunning = true;
+    if (button) button.disabled = true;
+    let done = 0;
+    let failed = 0;
+    try {
+      for (let i = 0; i < urls.length; i++) {
+        if (!settings.bulkDownload) {
+          toast('Bulk download cancelled');
+          break;
+        }
+        if (button) button.textContent = `Downloading ${i + 1}/${urls.length}...`;
+        try {
+          const url = urls[i];
+          const blob = await fetchMp4Blob(url);
+          const name = url.split('/').pop().replace(/\.mp4$/i, '');
+          saveBlob(blob, `${name}.mp4`);
+          done++;
+        } catch (_) {
+          failed++;
+        }
+        if (i < urls.length - 1) {
+          await new Promise(resolve => window.setTimeout(resolve, CONFIG.bulkDelayMs));
+        }
+      }
+    } finally {
+      bulkRunning = false;
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'Download all loaded (MP4)';
+      }
+      if (done || failed) {
+        toast(failed ? `Bulk done: ${done} ok, ${failed} failed` : `Bulk downloaded ${done} file(s)`);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------
   // Control panel
   // ------------------------------------------------------------------
   function updateExtrasVisibility() {
@@ -1776,6 +1836,23 @@
     container.appendChild(favSection);
     renderFavoritesPanel();
 
+    const bulkSection = document.createElement('div');
+    bulkSection.className = 'rgp-extra';
+    bulkSection.dataset.rgpExtra = 'bulkDownload';
+    const bulkTitle = document.createElement('div');
+    bulkTitle.className = 'rgp-extra-title';
+    bulkTitle.textContent = 'Bulk download';
+    const bulkButton = document.createElement('button');
+    bulkButton.type = 'button';
+    bulkButton.id = 'rgp-bulk-btn';
+    bulkButton.className = 'rgp-extra-btn';
+    bulkButton.textContent = 'Download all loaded (MP4)';
+    bulkButton.addEventListener('click', bulkDownloadAll);
+    const bulkNote = document.createElement('div');
+    bulkNote.className = 'rgp-extra-note';
+    bulkNote.textContent = 'Sequentially downloads every post currently loaded in the feed, one every 0.6s.';
+    bulkSection.append(bulkTitle, bulkButton, bulkNote);
+    container.appendChild(bulkSection);
   }
 
   function buildPanel() {

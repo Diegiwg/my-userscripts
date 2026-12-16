@@ -81,6 +81,12 @@ All features are enabled by default and can be toggled independently in the scri
 - The control panel shows a Favorites list with links to `/watch/<id>` and a remove button. The star button and list stay in sync.
 - Toggle off removes the sidebar buttons; the list stays in settings and returns when re-enabled.
 
+### 13. Bulk download
+
+- Adds a panel section with a **Download all loaded (MP4)** button.
+- Collects the unique direct MP4 URLs from all currently loaded cards and downloads them sequentially with a 600 ms delay between files, updating the button with progress (`Downloading 1/N...`) and a final toast with ok/failed counts.
+- Stops if the feature is toggled off mid-run.
+
 ## Compatibility
 
 `@grant none` — works in Tampermonkey, Violentmonkey, Greasemonkey and equivalent managers, with no `GM_*` APIs.
