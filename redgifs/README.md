@@ -127,6 +127,11 @@ All features are enabled by default and can be toggled independently in the scri
 - Stores `{ muted, volume }` in `localStorage` (`rg-plus-volume-v1`), saved on any `volumechange` event and from the `M` mute shortcut.
 - New videos receive the saved mute/volume values when patched. Defaults to muted at full volume. The lightbox player is excluded from the autoplay/volume sweeps.
 
+### 22. Player tweaks
+
+- Panel **Playback speed** select (0.5x–2x) applied to all videos, stored in `settings.playbackSpeed`.
+- **Force HD** checkbox (`settings.hdPlayback`): when the active post video source is a `blob:` URL, swaps it once per post to the original direct `.mp4` from `media.redgifs.com` and resumes playback. Toggling the feature off resets playback rate to 1x.
+
 ## Compatibility
 
 ## Compatibility

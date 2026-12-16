@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.23.0
+// @version      0.24.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -58,6 +58,7 @@
     { id: 'pauseInactive', name: 'Pause inactive videos', desc: 'Only play the active/selected post; pause the rest' },
     { id: 'lightbox', name: 'Lightbox preview', desc: 'Open the selected post in a fullscreen player (L)' },
     { id: 'volumeMemory', name: 'Volume memory', desc: 'Remember mute/volume across posts and reloads' },
+    { id: 'playerTweaks', name: 'Player tweaks', desc: 'Force HD direct playback and control playback speed' },
   ];
 
   function loadSettings() {
@@ -70,6 +71,8 @@
       gif: { fps: 10, maxWidth: 400, maxSeconds: 5 },
       filenameTemplateStr: '{id}',
       trim: { start: 0, end: 0 },
+      playbackSpeed: 1,
+      hdPlayback: true,
     };
     try {
       const raw = localStorage.getItem(CONFIG.storageKey);
@@ -939,6 +942,9 @@
           applyVolumePreference(video);
         }
       }
+    } else if (id === 'playerTweaks') {
+      if (settings.playerTweaks) startPlayerTweaks();
+      else stopPlayerTweaks();
     }
     // Navigation is read directly in the keydown handler, no side effect here.
   }
@@ -2141,6 +2147,72 @@
   }
 
   // ------------------------------------------------------------------
+  // Player tweaks (force HD + playback speed)
+  // ------------------------------------------------------------------
+  let playerTimer = null;
+  let playerObserver = null;
+
+  function sweepPlayerTweaks() {
+    if (!settings.playerTweaks) return;
+    const speed = Number(settings.playbackSpeed) || 1;
+    for (const video of document.querySelectorAll('video')) {
+      if (video.id === 'rgp-lb-video') continue;
+      if (video.playbackRate !== speed) {
+        try { video.playbackRate = speed; } catch (_) {}
+      }
+    }
+    if (!settings.hdPlayback) return;
+    const selected = navState.selectedId
+      ? [...document.querySelectorAll(CONFIG.cardSelector)].find(c => c.dataset.feedItemId === navState.selectedId)
+      : null;
+    const active = document.querySelector('.GifPreview_isActive') || selected;
+    if (!active) return;
+    const video = active.querySelector('video');
+    const cardId = active.dataset.feedItemId || '';
+    if (!video || !cardId) return;
+    if (video.dataset.rgpHdFor === cardId) return;
+    const source = video.currentSrc || video.src || '';
+    const mp4 = mediaUrlFromCard(active);
+    if (!mp4 || !/^blob:/.test(source)) return;
+    video.dataset.rgpHdFor = cardId;
+    try {
+      video.src = mp4;
+      video.loop = !settings.autoAdvance;
+      if (settings.autoAdvance) video.removeAttribute('loop');
+      if (settings.volumeMemory) {
+        applyVolumePreference(video);
+      } else {
+        video.muted = true;
+      }
+      const result = video.play();
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+    } catch (_) { /* leave the site's source if direct playback fails */ }
+  }
+
+  function startPlayerTweaks() {
+    if (playerTimer) return;
+    playerObserver = new MutationObserver(() => sweepPlayerTweaks());
+    playerObserver.observe(document.documentElement, { childList: true, subtree: true });
+    playerTimer = window.setInterval(sweepPlayerTweaks, CONFIG.downloadSweepMs);
+    sweepPlayerTweaks();
+  }
+
+  function stopPlayerTweaks() {
+    if (playerTimer) {
+      window.clearInterval(playerTimer);
+      playerTimer = null;
+    }
+    if (playerObserver) {
+      playerObserver.disconnect();
+      playerObserver = null;
+    }
+    for (const video of document.querySelectorAll('video')) {
+      if (video.id === 'rgp-lb-video') continue;
+      try { video.playbackRate = 1; } catch (_) {}
+    }
+  }
+
+  // ------------------------------------------------------------------
   // Control panel
   // ------------------------------------------------------------------
   function updateExtrasVisibility() {
@@ -2342,6 +2414,54 @@
     trimNote.textContent = 'End 0 = use the GIF max seconds from the start point.';
     trimSection.appendChild(trimNote);
     container.appendChild(trimSection);
+
+    const playerSection = document.createElement('div');
+    playerSection.className = 'rgp-extra';
+    playerSection.dataset.rgpExtra = 'playerTweaks';
+    const playerTitle = document.createElement('div');
+    playerTitle.className = 'rgp-extra-title';
+    playerTitle.textContent = 'Player tweaks';
+    playerSection.appendChild(playerTitle);
+    const speedField = document.createElement('div');
+    speedField.className = 'rgp-extra-field';
+    const speedLabel = document.createElement('label');
+    speedLabel.textContent = 'Playback speed';
+    const speedSelect = document.createElement('select');
+    speedSelect.id = 'rgp-speed-select';
+    for (const speed of [0.5, 0.75, 1, 1.25, 1.5, 2]) {
+      const option = document.createElement('option');
+      option.value = String(speed);
+      option.textContent = `${speed}x`;
+      option.selected = Number(settings.playbackSpeed || 1) === speed;
+      speedSelect.appendChild(option);
+    }
+    speedSelect.addEventListener('change', () => {
+      settings.playbackSpeed = Number(speedSelect.value) || 1;
+      saveSettings();
+      sweepPlayerTweaks();
+    });
+    speedField.append(speedLabel, speedSelect);
+    playerSection.appendChild(speedField);
+    const hdField = document.createElement('label');
+    hdField.className = 'rgp-extra-field';
+    const hdCheckbox = document.createElement('input');
+    hdCheckbox.type = 'checkbox';
+    hdCheckbox.id = 'rgp-hd-checkbox';
+    hdCheckbox.checked = settings.hdPlayback !== false;
+    hdCheckbox.addEventListener('change', () => {
+      settings.hdPlayback = hdCheckbox.checked;
+      saveSettings();
+      sweepPlayerTweaks();
+    });
+    const hdText = document.createElement('span');
+    hdText.textContent = 'Force HD (direct MP4 source)';
+    hdField.append(hdCheckbox, hdText);
+    playerSection.appendChild(hdField);
+    const playerNote = document.createElement('div');
+    playerNote.className = 'rgp-extra-note';
+    playerNote.textContent = 'HD swaps the active video source from the site blob to the original MP4.';
+    playerSection.appendChild(playerNote);
+    container.appendChild(playerSection);
   }
 
   function buildPanel() {
@@ -2455,6 +2575,7 @@
     if (settings.localFavorites) startFavorites();
     if (settings.autoAdvance) startAutoAdvance();
     if (settings.pauseInactive) startPauseInactive();
+    if (settings.playerTweaks) startPlayerTweaks();
     restoreLastPosition();
   }
 
