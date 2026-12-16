@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.7.0
+// @version      0.8.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -38,6 +38,7 @@
     { id: 'download', name: 'Download media', desc: 'MP4 (with audio) or GIF (no audio) buttons on posts' },
     { id: 'hideAds', name: 'Hide ads & modules', desc: 'Removes the live ad button and sponsored feed modules' },
     { id: 'shortcuts', name: 'Extra shortcuts', desc: 'J/K posts, Enter open, C copy link, M mute, Space play/pause, F fullscreen, ? help' },
+    { id: 'copyUrl', name: 'Copy media URL', desc: 'Adds a URL button to copy the direct MP4 link' },
   ];
 
   function loadSettings() {
@@ -599,6 +600,9 @@
       applyHideAds();
     } else if (id === 'shortcuts') {
       if (!settings.shortcuts) toggleHelp(false);
+    } else if (id === 'copyUrl') {
+      if (settings.copyUrl) startCopy();
+      else stopCopy();
     }
     // Navigation is read directly in the keydown handler, no side effect here.
   }
@@ -1066,16 +1070,20 @@
     }
   }
 
-  const DOWNLOAD_ICON = 'M12 3v11m0 0l4-4m-4 4l-4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2';
+  const DOWNLOAD_ICON = ['M12 3v11m0 0l4-4m-4 4l-4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2'];
+  const LINK_ICON = [
+    'M10 13a5 5 0 007.54.54l2-2a5 5 0 00-7.07-7.07l-1.15 1.15',
+    'M14 11a5 5 0 00-7.54-.54l-2 2a5 5 0 007.07 7.07l1.14-1.14',
+  ];
 
-  function makeSidebarButton(card, kind) {
+  function createSidebarButton({ attr, value, label, title, iconPaths, onClick }) {
     const button = document.createElement('button');
     button.type = 'button';
     // Reuse the site's button class so sizing, color and label styling match.
     button.className = 'LikeButton rgp-dl-btn';
-    button.dataset.rgpDownload = kind;
-    button.title = kind === 'mp4' ? 'Download MP4 (with audio)' : 'Download GIF (no audio)';
-    button.setAttribute('aria-label', button.title);
+    button.setAttribute(attr, value);
+    button.title = title;
+    button.setAttribute('aria-label', title);
 
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('width', '32');
@@ -1083,37 +1091,58 @@
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('fill', 'none');
     svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', DOWNLOAD_ICON);
-    path.setAttribute('stroke', '#EFEEF0');
-    path.setAttribute('stroke-width', '2');
-    path.setAttribute('stroke-linecap', 'round');
-    path.setAttribute('stroke-linejoin', 'round');
-    svg.appendChild(path);
+    for (const d of iconPaths) {
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('stroke', '#EFEEF0');
+      path.setAttribute('stroke-width', '2');
+      path.setAttribute('stroke-linecap', 'round');
+      path.setAttribute('stroke-linejoin', 'round');
+      svg.appendChild(path);
+    }
 
-    const label = document.createElement('span');
-    label.className = 'label';
-    label.textContent = kind.toUpperCase();
-    button.append(svg, label);
+    const labelEl = document.createElement('span');
+    labelEl.className = 'label';
+    labelEl.textContent = label;
+    button.append(svg, labelEl);
     button.addEventListener('click', event => {
       event.stopPropagation();
-      handleDownload(button, card, kind);
+      onClick(button);
     });
     return button;
+  }
+
+  function sidebarAnchor(sidebar, selectors) {
+    // insertBefore requires a direct child; querySelector can match a nested
+    // button from another module, so resolve the owning <li> first.
+    const child = [...sidebar.children].find(li =>
+      selectors.some(selector => li.querySelector(selector)) ||
+      li.querySelector('button.MoreButton'));
+    return child || null;
+  }
+
+  function makeSidebarButton(card, kind) {
+    const title = kind === 'mp4' ? 'Download MP4 (with audio)' : 'Download GIF (no audio)';
+    return createSidebarButton({
+      attr: 'data-rgp-download',
+      value: kind,
+      label: kind.toUpperCase(),
+      title,
+      iconPaths: DOWNLOAD_ICON,
+      onClick: button => handleDownload(button, card, kind),
+    });
   }
 
   function addDownloadButtons(card) {
     const sidebar = card.querySelector('.sideBar');
     if (!sidebar || !mediaUrlFromCard(card)) return;
     if (sidebar.querySelector('[data-rgp-download]')) return;
-    // insertBefore requires a direct child; querySelector can match a nested
-    // button from another module, so resolve the owning <li> first.
-    const moreItem = [...sidebar.children].find(li => li.querySelector('button.MoreButton'));
+    const anchor = sidebarAnchor(sidebar, ['[data-rgp-copy]']);
     for (const kind of ['mp4', 'gif']) {
       const item = document.createElement('li');
       item.className = 'sideBarItem';
       item.appendChild(makeSidebarButton(card, kind));
-      sidebar.insertBefore(item, moreItem || null);
+      sidebar.insertBefore(item, anchor);
     }
   }
 
@@ -1141,6 +1170,67 @@
       downloadObserver = null;
     }
     for (const button of document.querySelectorAll('[data-rgp-download]')) {
+      button.closest('li')?.remove();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Copy direct media URL
+  // ------------------------------------------------------------------
+  let copyTimer = null;
+  let copyObserver = null;
+
+  async function copyMediaUrl(card) {
+    const url = mediaUrlFromCard(card);
+    if (!url) {
+      toast('No media URL found on this post');
+      return;
+    }
+    toast((await copyText(url)) ? 'Media URL copied' : 'Could not copy URL');
+  }
+
+  function addCopyButton(card) {
+    const sidebar = card.querySelector('.sideBar');
+    if (!sidebar || !mediaUrlFromCard(card)) return;
+    if (sidebar.querySelector('[data-rgp-copy]')) return;
+    const anchor = sidebarAnchor(sidebar, ['[data-rgp-download]']);
+    const item = document.createElement('li');
+    item.className = 'sideBarItem';
+    item.appendChild(createSidebarButton({
+      attr: 'data-rgp-copy',
+      value: 'url',
+      label: 'URL',
+      title: 'Copy direct MP4 URL',
+      iconPaths: LINK_ICON,
+      onClick: () => copyMediaUrl(card),
+    }));
+    sidebar.insertBefore(item, anchor);
+  }
+
+  function sweepCopy() {
+    for (const card of document.querySelectorAll(CONFIG.cardSelector)) {
+      addCopyButton(card);
+    }
+  }
+
+  function startCopy() {
+    if (copyTimer) return;
+    copyObserver = new MutationObserver(() => sweepCopy());
+    copyObserver.observe(document.documentElement, { childList: true, subtree: true });
+    copyTimer = window.setInterval(sweepCopy, CONFIG.downloadSweepMs);
+    sweepCopy();
+  }
+
+  function stopCopy() {
+    if (copyTimer) {
+      window.clearInterval(copyTimer);
+      copyTimer = null;
+    }
+    if (copyObserver) {
+      copyObserver.disconnect();
+      copyObserver = null;
+    }
+    for (const button of document.querySelectorAll('[data-rgp-copy]')) {
       button.closest('li')?.remove();
     }
   }
@@ -1245,6 +1335,7 @@
     if (settings.autoplay) startAutoplay();
     if (settings.download) startDownloads();
     if (settings.hideAds) applyHideAds();
+    if (settings.copyUrl) startCopy();
   }
 
   if (document.readyState === 'loading') {

@@ -43,6 +43,11 @@ All features are enabled by default and can be toggled independently in the scri
 - `?` — toggle a shortcut help overlay (`Esc` or click to close)
 - Shortcuts are ignored while typing in fields, on focused buttons/links, or with Ctrl/Alt/Meta held.
 
+### 6. Copy media URL
+
+- Adds a **URL** button to each post's sidebar (same native style, placed before MP4/GIF) that copies the direct `media.redgifs.com/...mp4` link to the clipboard.
+- Independent of the download feature; toggling it off removes the button.
+
 ## Compatibility
 
 `@grant none` — works in Tampermonkey, Violentmonkey, Greasemonkey and equivalent managers, with no `GM_*` APIs.
