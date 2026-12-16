@@ -75,6 +75,12 @@ All features are enabled by default and can be toggled independently in the scri
 - Viewed cards get `data-rgp-viewed` and are dimmed (`opacity: .45`), except while they are the selected or active card so the current post stays bright.
 - Toggle off removes the dimming and attributes but keeps the viewed history.
 
+### 12. Local favorites
+
+- Adds a **FAV** button to each post sidebar; clicking toggles **SAVED** and stores the post ID in `settings.favorites` (`localStorage`), no account needed.
+- The control panel shows a Favorites list with links to `/watch/<id>` and a remove button. The star button and list stay in sync.
+- Toggle off removes the sidebar buttons; the list stays in settings and returns when re-enabled.
+
 ## Compatibility
 
 `@grant none` — works in Tampermonkey, Violentmonkey, Greasemonkey and equivalent managers, with no `GM_*` APIs.

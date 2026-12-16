@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.13.0
+// @version      0.14.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -46,6 +46,7 @@
     { id: 'tagBlocklist', name: 'Tag / creator blocklist', desc: 'Hide posts matching tags or creators in your list' },
     { id: 'keywordFilter', name: 'Keyword filter', desc: 'Hide posts whose description/text contains any keyword' },
     { id: 'markViewed', name: 'Mark as viewed', desc: 'Dims posts you have already opened/selected' },
+    { id: 'localFavorites', name: 'Local favorites', desc: 'Star posts and keep a local saved list in the panel' },
   ];
 
   function loadSettings() {
@@ -53,6 +54,7 @@
       ...Object.fromEntries(FEATURES.map(f => [f.id, true])),
       blocklist: [],
       keywords: [],
+      favorites: [],
     };
     try {
       const raw = localStorage.getItem(CONFIG.storageKey);
@@ -163,6 +165,17 @@
         font: 600 11px 'DM Sans', sans-serif; margin-top: 6px;
       }
       .rgp-extra-btn:hover { background: #ebfa63; color: #161617; }
+      .rgp-fav-row {
+        display: flex; align-items: center; justify-content: space-between;
+        gap: 8px; padding: 4px 0; border-top: 1px solid #2b2b2e;
+      }
+      .rgp-fav-row a {
+        color: #ebfa63; font-size: 11px; text-decoration: none;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      .rgp-fav-remove { background: none; border: 0; color: #aaa; cursor: pointer; font-size: 14px; line-height: 1; }
+      .rgp-fav-remove:hover { color: #ebfa63; }
+      #rgp-favorites-list { max-height: 140px; overflow-y: auto; }
     `;
     document.head.appendChild(style);
   }
@@ -700,6 +713,9 @@
     } else if (id === 'markViewed') {
       if (settings.markViewed) startViewed();
       else stopViewed();
+    } else if (id === 'localFavorites') {
+      if (settings.localFavorites) startFavorites();
+      else stopFavorites();
     }
     // Navigation is read directly in the keydown handler, no side effect here.
   }
@@ -1561,6 +1577,142 @@
   }
 
   // ------------------------------------------------------------------
+  // Local favorites
+  // ------------------------------------------------------------------
+  let favTimer = null;
+  let favObserver = null;
+  let favoritesListEl = null;
+  const STAR_ICON = ['M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-.9L12 3z'];
+
+  function favoriteIds() {
+    return Array.isArray(settings.favorites) ? settings.favorites : [];
+  }
+
+  function isFavorite(id) {
+    return favoriteIds().includes(id);
+  }
+
+  function setFavorite(id, on) {
+    const list = new Set(favoriteIds());
+    if (on) list.add(id);
+    else list.delete(id);
+    settings.favorites = [...list];
+    saveSettings();
+    updateFavoriteButtons();
+    renderFavoritesPanel();
+  }
+
+  function updateFavoriteButtons() {
+    for (const button of document.querySelectorAll('[data-rgp-fav]')) {
+      const fav = isFavorite(button.dataset.rgpFav);
+      const label = button.querySelector('.label');
+      const text = fav ? 'SAVED' : 'FAV';
+      // Only touch the DOM when values change; any childList mutation would
+      // retrigger the MutationObserver and cause an infinite loop.
+      if (label && label.textContent !== text) label.textContent = text;
+      const title = fav ? 'Remove from favorites' : 'Add to favorites';
+      if (button.title !== title) {
+        button.title = title;
+        button.setAttribute('aria-label', title);
+      }
+      const pressed = fav ? 'true' : 'false';
+      if (button.getAttribute('aria-pressed') !== pressed) {
+        button.setAttribute('aria-pressed', pressed);
+      }
+    }
+  }
+
+  function renderFavoritesPanel() {
+    const list = favoritesListEl || document.getElementById('rgp-favorites-list');
+    if (!list) return;
+    list.textContent = '';
+    const favs = favoriteIds();
+    if (!favs.length) {
+      const empty = document.createElement('div');
+      empty.className = 'rgp-extra-note';
+      empty.textContent = 'No favorites yet.';
+      list.appendChild(empty);
+      return;
+    }
+    for (const id of favs) {
+      const row = document.createElement('div');
+      row.className = 'rgp-fav-row';
+      const link = document.createElement('a');
+      link.href = `/watch/${id}`;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = id;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'rgp-fav-remove';
+      remove.textContent = '\u00d7';
+      remove.title = 'Remove from favorites';
+      remove.addEventListener('click', () => {
+        setFavorite(id, false);
+        toast('Removed from favorites');
+      });
+      row.append(link, remove);
+      list.appendChild(row);
+    }
+  }
+
+  function addFavoriteButton(card) {
+    const sidebar = card.querySelector('.sideBar');
+    if (!sidebar || !mediaUrlFromCard(card)) return;
+    if (sidebar.querySelector('[data-rgp-fav]')) return;
+    const id = card.dataset.feedItemId;
+    if (!id) return;
+    const anchor = sidebarAnchor(sidebar, ['[data-rgp-copy]', '[data-rgp-download]']);
+    const item = document.createElement('li');
+    item.className = 'sideBarItem';
+    const button = createSidebarButton({
+      attr: 'data-rgp-fav',
+      value: id,
+      label: isFavorite(id) ? 'SAVED' : 'FAV',
+      title: isFavorite(id) ? 'Remove from favorites' : 'Add to favorites',
+      iconPaths: STAR_ICON,
+      onClick: () => {
+        const now = !isFavorite(id);
+        setFavorite(id, now);
+        toast(now ? 'Added to favorites' : 'Removed from favorites');
+      },
+    });
+    button.setAttribute('aria-pressed', isFavorite(id) ? 'true' : 'false');
+    item.appendChild(button);
+    sidebar.insertBefore(item, anchor);
+  }
+
+  function sweepFavorites() {
+    for (const card of document.querySelectorAll(CONFIG.cardSelector)) {
+      addFavoriteButton(card);
+    }
+    updateFavoriteButtons();
+  }
+
+  function startFavorites() {
+    if (favTimer) return;
+    favObserver = new MutationObserver(() => sweepFavorites());
+    favObserver.observe(document.documentElement, { childList: true, subtree: true });
+    favTimer = window.setInterval(sweepFavorites, CONFIG.downloadSweepMs);
+    sweepFavorites();
+    renderFavoritesPanel();
+  }
+
+  function stopFavorites() {
+    if (favTimer) {
+      window.clearInterval(favTimer);
+      favTimer = null;
+    }
+    if (favObserver) {
+      favObserver.disconnect();
+      favObserver = null;
+    }
+    for (const button of document.querySelectorAll('[data-rgp-fav]')) {
+      button.closest('li')?.remove();
+    }
+  }
+
+  // ------------------------------------------------------------------
   // Control panel
   // ------------------------------------------------------------------
   function updateExtrasVisibility() {
@@ -1611,6 +1763,19 @@
     keywordNote.textContent = 'One keyword per line. Posts whose text contains any keyword are hidden.';
     keywordSection.append(keywordTitle, keywordInput, keywordNote);
     container.appendChild(keywordSection);
+
+    const favSection = document.createElement('div');
+    favSection.className = 'rgp-extra';
+    favSection.dataset.rgpExtra = 'localFavorites';
+    const favTitle = document.createElement('div');
+    favTitle.className = 'rgp-extra-title';
+    favTitle.textContent = 'Favorites';
+    favoritesListEl = document.createElement('div');
+    favoritesListEl.id = 'rgp-favorites-list';
+    favSection.append(favTitle, favoritesListEl);
+    container.appendChild(favSection);
+    renderFavoritesPanel();
+
   }
 
   function buildPanel() {
@@ -1721,6 +1886,7 @@
     if (settings.tagBlocklist) startBlocklist();
     if (settings.keywordFilter) startKeywordFilter();
     if (settings.markViewed) startViewed();
+    if (settings.localFavorites) startFavorites();
     restoreLastPosition();
   }
 
