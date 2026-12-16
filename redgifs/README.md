@@ -20,6 +20,13 @@ Both features are enabled by default and can be toggled independently in the scr
 - Forces every `<video>` to `loop`, `muted`, `playsinline`, `autoplay` and calls `play()` automatically.
 - A `MutationObserver` catches new videos (the site only mounts a player on the active card), and a 500 ms interval resumes any video that got paused.
 
+### 3. Download media
+
+- Adds **MP4** and **GIF** buttons to the sidebar of each post that has media loaded.
+- **MP4** downloads the direct file from `media.redgifs.com` — the original video, with its audio track.
+- **GIF** generates a silent, looping GIF in the browser (RedGifs has no server-side `.gif` variant). Defaults: 10 fps, 400 px wide, up to 5 seconds — change `CONFIG.gif` to adjust.
+- Button status changes to `...`, then `OK` or `ERR`, and a toast reports the result. The feature can be toggled off in the panel, which also removes the injected buttons.
+
 ## Compatibility
 
 `@grant none` — works in Tampermonkey, Violentmonkey, Greasemonkey and equivalent managers, with no `GM_*` APIs.
@@ -52,4 +59,6 @@ Notes:
 - The selected card is marked with `data-rgpn-selected` instead of a CSS class: the site's React rewrites card `className` on every render, but preserves custom data attributes.
 - The real scroll container is `.App.nav.desktop.scrolled` (an ancestor of `.previewFeed`); that is the element `scrollIntoView` moves.
 - The **For You** tab requires login; without it the site shows "You must be logged in to view the 'For You' feed". The script works there when logged in.
+- The player uses blob URLs, so downloads derive the direct MP4 from the poster image (`...-mobile.jpg` -> `....mp4`). `media.redgifs.com` sends `Access-Control-Allow-Origin` for the RedGifs origin, so a plain `fetch()` works with `@grant none` — no `GM_*` APIs needed.
+- The GIF encoder is self-contained: median-cut palette, nearest-color mapping and LZW compression, producing an animated GIF89a with an infinite-loop extension.
 - To add a new function: register it in `FEATURES`, implement the logic, and handle its id in `applyFeature()`. The control panel is generated from the registry.

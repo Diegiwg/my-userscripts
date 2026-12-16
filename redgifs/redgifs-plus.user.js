@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.3.1
+// @version      0.4.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -24,6 +24,8 @@
     loadTimeoutMs: 4000,
     wrapWhenNoMore: true,
     autoplayIntervalMs: 500,
+    downloadSweepMs: 1000,
+    gif: { fps: 10, maxWidth: 400, maxSeconds: 5 },
     storageKey: 'rg-plus-settings-v1',
   };
 
@@ -33,6 +35,7 @@
   const FEATURES = [
     { id: 'navigation', name: 'Arrow-key navigation', desc: 'Up/Down move between posts and center the selected one' },
     { id: 'autoplay', name: 'Autoplay + loop', desc: 'Videos start by themselves and loop, without clicking' },
+    { id: 'download', name: 'Download media', desc: 'MP4 (with audio) or GIF (no audio) buttons on posts' },
   ];
 
   function loadSettings() {
@@ -106,6 +109,21 @@
       .rgp-footer { margin-top: 12px; text-align: right; }
       .rgp-reset { background: none; border: 1px solid #444; color: #bbb; border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 11px; }
       .rgp-reset:hover { border-color: #ebfa63; color: #ebfa63; }
+      .rgp-dl-btn {
+        display: block; min-width: 46px; padding: 4px 6px;
+        background: #161617; color: #ebfa63;
+        border: 1px solid #ebfa63; border-radius: 6px;
+        font: 700 11px 'DM Sans', sans-serif; cursor: pointer;
+      }
+      .rgp-dl-btn:hover { background: #ebfa63; color: #161617; }
+      .rgp-dl-btn.busy { opacity: .6; cursor: progress; }
+      .rgp-toast {
+        position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+        z-index: 2147483647; background: #161617; color: #eee;
+        border: 1px solid #ebfa63; border-radius: 8px; padding: 8px 14px;
+        font: 12px 'DM Sans', sans-serif; pointer-events: none;
+        box-shadow: 0 6px 24px rgba(0,0,0,.6);
+      }
     `;
     document.head.appendChild(style);
   }
@@ -355,8 +373,374 @@
     if (id === 'autoplay') {
       if (settings.autoplay) startAutoplay();
       else stopAutoplay();
+    } else if (id === 'download') {
+      if (settings.download) startDownloads();
+      else stopDownloads();
     }
     // Navigation is read directly in the keydown handler, no side effect here.
+  }
+
+  // ------------------------------------------------------------------
+  // Download media (MP4 with audio / GIF without audio)
+  // ------------------------------------------------------------------
+  let downloadTimer = null;
+  let downloadObserver = null;
+  let toastTimer = null;
+
+  function toast(message) {
+    let el = document.getElementById('rgp-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'rgp-toast';
+      document.body.appendChild(el);
+    }
+    el.className = 'rgp-toast';
+    el.textContent = message;
+    if (toastTimer) window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => el.remove(), 2600);
+  }
+
+  function mediaUrlFromCard(card) {
+    const img = card.querySelector('img.Player-Poster') ||
+      card.querySelector('img[src*="media.redgifs.com"]') ||
+      card.querySelector('img[src*="thumbs"]');
+    if (!img) return null;
+    try {
+      const url = new URL(img.currentSrc || img.src, location.href);
+      const name = decodeURIComponent(url.pathname.split('/').pop() || '')
+        .replace(/-(mobile|large|poster)\.[a-z0-9]+$/i, '.mp4');
+      if (!name.endsWith('.mp4')) return null;
+      return `https://media.redgifs.com/${name}`;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function fetchMp4Blob(url) {
+    const response = await fetch(url, { credentials: 'omit' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.blob();
+  }
+
+  function saveBlob(blob, filename) {
+    const link = document.createElement('a');
+    const objectUrl = URL.createObjectURL(blob);
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+  }
+
+  // Minimal GIF89a encoder: median-cut palette, nearest-color mapping and LZW.
+  function medianCutPalette(frames, maxColors) {
+    const samples = [];
+    for (const frame of frames) {
+      const pixels = frame.data.length / 4;
+      const step = Math.max(1, Math.floor(pixels / 400));
+      for (let i = 0; i < pixels; i += step) {
+        const o = i * 4;
+        samples.push([frame.data[o], frame.data[o + 1], frame.data[o + 2]]);
+      }
+    }
+    if (samples.length > 20000) {
+      const stride = Math.ceil(samples.length / 20000);
+      const reduced = [];
+      for (let i = 0; i < samples.length; i += stride) reduced.push(samples[i]);
+      samples.length = 0;
+      samples.push(...reduced);
+    }
+
+    let boxes = [samples];
+    while (boxes.length < maxColors) {
+      let splitAt = -1;
+      let bestScore = -1;
+      let bestChannel = 0;
+      for (let i = 0; i < boxes.length; i++) {
+        const box = boxes[i];
+        if (box.length < 2) continue;
+        let rMin = 255, rMax = 0, gMin = 255, gMax = 0, bMin = 255, bMax = 0;
+        for (const p of box) {
+          if (p[0] < rMin) rMin = p[0];
+          if (p[0] > rMax) rMax = p[0];
+          if (p[1] < gMin) gMin = p[1];
+          if (p[1] > gMax) gMax = p[1];
+          if (p[2] < bMin) bMin = p[2];
+          if (p[2] > bMax) bMax = p[2];
+        }
+        const ranges = [rMax - rMin, gMax - gMin, bMax - bMin];
+        const channel = ranges.indexOf(Math.max(...ranges));
+        const score = ranges[channel] * Math.sqrt(box.length);
+        if (score > bestScore) {
+          bestScore = score;
+          splitAt = i;
+          bestChannel = channel;
+        }
+      }
+      if (splitAt < 0) break;
+      const box = boxes[splitAt];
+      box.sort((a, b) => a[bestChannel] - b[bestChannel]);
+      const middle = box.length >> 1;
+      boxes.splice(splitAt, 1, box.slice(0, middle), box.slice(middle));
+    }
+
+    const palette = boxes.map(box => {
+      let r = 0, g = 0, b = 0;
+      for (const p of box) {
+        r += p[0];
+        g += p[1];
+        b += p[2];
+      }
+      return [Math.round(r / box.length), Math.round(g / box.length), Math.round(b / box.length)];
+    });
+    while (palette.length < maxColors) palette.push([0, 0, 0]);
+    return palette;
+  }
+
+  function frameIndices(frames, palette) {
+    const cache = new Map();
+    return frames.map(frame => {
+      const indices = new Uint8Array(frame.data.length / 4);
+      for (let i = 0, j = 0; i < frame.data.length; i += 4, j++) {
+        const r = frame.data[i];
+        const g = frame.data[i + 1];
+        const b = frame.data[i + 2];
+        const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+        let index = cache.get(key);
+        if (index === undefined) {
+          let best = 0;
+          let bestDistance = Infinity;
+          for (let p = 0; p < palette.length; p++) {
+            const c = palette[p];
+            const dr = r - c[0];
+            const dg = g - c[1];
+            const db = b - c[2];
+            const distance = dr * dr + dg * dg + db * db;
+            if (distance < bestDistance) {
+              bestDistance = distance;
+              best = p;
+            }
+          }
+          index = best;
+          cache.set(key, index);
+        }
+        indices[j] = index;
+      }
+      return indices;
+    });
+  }
+
+  function lzwEncode(minCodeSize, indices) {
+    const clear = 1 << minCodeSize;
+    const end = clear + 1;
+    let codeSize = minCodeSize + 1;
+    let nextCode = end + 1;
+    const dictionary = new Map();
+    const bytes = [];
+    let bitBuffer = 0;
+    let bitCount = 0;
+
+    function emit(code) {
+      bitBuffer |= code << bitCount;
+      bitCount += codeSize;
+      while (bitCount >= 8) {
+        bytes.push(bitBuffer & 0xff);
+        bitBuffer >>= 8;
+        bitCount -= 8;
+      }
+    }
+
+    emit(clear);
+    let prefix = indices[0];
+    for (let i = 1; i < indices.length; i++) {
+      const value = indices[i];
+      const key = prefix * 256 + value;
+      const known = dictionary.get(key);
+      if (known !== undefined) {
+        prefix = known;
+      } else {
+        emit(prefix);
+        if (nextCode < 4096) {
+          dictionary.set(key, nextCode++);
+          if (nextCode === (1 << codeSize) && codeSize < 12) codeSize++;
+        } else {
+          emit(clear);
+          dictionary.clear();
+          codeSize = minCodeSize + 1;
+          nextCode = end + 1;
+        }
+        prefix = value;
+      }
+    }
+    emit(prefix);
+    emit(end);
+    if (bitCount > 0) bytes.push(bitBuffer & 0xff);
+    return bytes;
+  }
+
+  function buildGif(frames, indicesPerFrame, width, height, delayCs) {
+    const bytes = [];
+    const word = value => bytes.push(value & 0xff, (value >> 8) & 0xff);
+    bytes.push(0x47, 0x49, 0x46, 0x38, 0x39, 0x61); // GIF89a
+    word(width);
+    word(height);
+    bytes.push(0xf7, 0x00, 0x00); // global color table, 256 entries
+    const palette = medianCutPalette(frames, 256);
+    for (const color of palette) bytes.push(color[0], color[1], color[2]);
+    bytes.push(0x21, 0xff, 0x0b); // NETSCAPE2.0: loop forever
+    for (const char of 'NETSCAPE2.0') bytes.push(char.charCodeAt(0));
+    bytes.push(0x03, 0x01, 0x00, 0x00, 0x00);
+    for (const indices of indicesPerFrame) {
+      bytes.push(0x21, 0xf9, 0x04, 0x00); // graphic control extension
+      word(delayCs);
+      bytes.push(0x00, 0x00);
+      bytes.push(0x2c); // image descriptor
+      word(0);
+      word(0);
+      word(width);
+      word(height);
+      bytes.push(0x00);
+      bytes.push(8); // LZW minimum code size
+      const compressed = lzwEncode(8, indices);
+      for (let i = 0; i < compressed.length; i += 255) {
+        const chunk = compressed.slice(i, i + 255);
+        bytes.push(chunk.length, ...chunk);
+      }
+      bytes.push(0x00);
+    }
+    bytes.push(0x3b); // trailer
+    return new Blob([new Uint8Array(bytes)], { type: 'image/gif' });
+  }
+
+  async function makeGifBlob(mp4Blob) {
+    const sourceUrl = URL.createObjectURL(mp4Blob);
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.src = sourceUrl;
+    try {
+      await new Promise((resolve, reject) => {
+        video.onloadedmetadata = resolve;
+        video.onerror = () => reject(new Error('Could not decode video'));
+        video.load();
+      });
+      const duration = Math.min(video.duration || CONFIG.gif.maxSeconds, CONFIG.gif.maxSeconds);
+      const scale = Math.min(1, CONFIG.gif.maxWidth / video.videoWidth);
+      const width = Math.max(1, Math.round(video.videoWidth * scale));
+      const height = Math.max(1, Math.round(video.videoHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const frames = [];
+      const count = Math.max(1, Math.ceil(duration * CONFIG.gif.fps));
+      for (let i = 0; i < count; i++) {
+        const time = Math.max(0, Math.min(duration - 0.05, i / CONFIG.gif.fps));
+        video.currentTime = time;
+        await Promise.race([
+          new Promise(resolve => video.addEventListener('seeked', resolve, { once: true })),
+          new Promise(resolve => window.setTimeout(resolve, 1500)),
+        ]);
+        ctx.drawImage(video, 0, 0, width, height);
+        frames.push({ data: ctx.getImageData(0, 0, width, height).data });
+      }
+      const indices = frameIndices(frames, medianCutPalette(frames, 256));
+      const delayCs = Math.max(2, Math.round(100 / CONFIG.gif.fps));
+      return buildGif(frames, indices, width, height, delayCs);
+    } finally {
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(sourceUrl);
+    }
+  }
+
+  function setButtonState(button, text, busy) {
+    button.textContent = text;
+    button.classList.toggle('busy', !!busy);
+  }
+
+  async function handleDownload(button, card, kind) {
+    if (button.disabled) return;
+    const url = mediaUrlFromCard(card);
+    if (!url) {
+      toast('No media URL found on this post');
+      return;
+    }
+    button.disabled = true;
+    setButtonState(button, '...', true);
+    try {
+      const blob = await fetchMp4Blob(url);
+      const name = url.split('/').pop().replace(/\.mp4$/i, '');
+      if (kind === 'mp4') {
+        saveBlob(blob, `${name}.mp4`);
+        toast('MP4 downloaded (with audio)');
+      } else {
+        const gif = await makeGifBlob(blob);
+        saveBlob(gif, `${name}.gif`);
+        toast('GIF downloaded (no audio)');
+      }
+      setButtonState(button, 'OK', false);
+    } catch (error) {
+      setButtonState(button, 'ERR', false);
+      toast(`Download failed: ${error.message}`);
+    } finally {
+      window.setTimeout(() => {
+        button.disabled = false;
+        setButtonState(button, kind === 'mp4' ? 'MP4' : 'GIF', false);
+      }, 1800);
+    }
+  }
+
+  function addDownloadButtons(card) {
+    const sidebar = card.querySelector('.sideBar');
+    if (!sidebar || !mediaUrlFromCard(card)) return;
+    if (sidebar.querySelector('[data-rgp-download]')) return;
+    for (const kind of ['mp4', 'gif']) {
+      const item = document.createElement('li');
+      item.className = 'sideBarItem';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'rgp-dl-btn';
+      button.dataset.rgpDownload = kind;
+      button.title = kind === 'mp4' ? 'Download MP4 (with audio)' : 'Download GIF (no audio)';
+      button.textContent = kind.toUpperCase();
+      button.addEventListener('click', event => {
+        event.stopPropagation();
+        handleDownload(button, card, kind);
+      });
+      item.appendChild(button);
+      sidebar.appendChild(item);
+    }
+  }
+
+  function sweepDownloads() {
+    for (const card of document.querySelectorAll(CONFIG.cardSelector)) {
+      addDownloadButtons(card);
+    }
+  }
+
+  function startDownloads() {
+    if (downloadTimer) return;
+    downloadObserver = new MutationObserver(() => sweepDownloads());
+    downloadObserver.observe(document.documentElement, { childList: true, subtree: true });
+    downloadTimer = window.setInterval(sweepDownloads, CONFIG.downloadSweepMs);
+    sweepDownloads();
+  }
+
+  function stopDownloads() {
+    if (downloadTimer) {
+      window.clearInterval(downloadTimer);
+      downloadTimer = null;
+    }
+    if (downloadObserver) {
+      downloadObserver.disconnect();
+      downloadObserver = null;
+    }
+    for (const button of document.querySelectorAll('[data-rgp-download]')) {
+      button.closest('li')?.remove();
+    }
   }
 
   // ------------------------------------------------------------------
@@ -457,6 +841,7 @@
   function init() {
     buildPanel();
     if (settings.autoplay) startAutoplay();
+    if (settings.download) startDownloads();
   }
 
   if (document.readyState === 'loading') {
