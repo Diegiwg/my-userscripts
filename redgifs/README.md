@@ -53,6 +53,11 @@ All features are enabled by default and can be toggled independently in the scri
 - Saves the selected post ID in `localStorage` (`rg-plus-last-post`) whenever a post is selected.
 - On load, waits for the feed cards and restores the selection, scrolling it to the center. Toggling the feature off stops saving/restoring.
 
+### 8. Tab shortcuts
+
+- `1` switches to the **For You** tab, `2` to **Trending**; `[` and `]` cycle between them.
+- Clicks the site's own tab button, so it respects login requirements and normal feed loading.
+
 ## Compatibility
 
 `@grant none` — works in Tampermonkey, Violentmonkey, Greasemonkey and equivalent managers, with no `GM_*` APIs.

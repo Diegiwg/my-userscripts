@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.9.0
+// @version      0.10.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -41,6 +41,7 @@
     { id: 'shortcuts', name: 'Extra shortcuts', desc: 'J/K posts, Enter open, C copy link, M mute, Space play/pause, F fullscreen, ? help' },
     { id: 'copyUrl', name: 'Copy media URL', desc: 'Adds a URL button to copy the direct MP4 link' },
     { id: 'rememberPosition', name: 'Remember position', desc: 'Restores the last selected post after a reload' },
+    { id: 'tabShortcuts', name: 'Tab shortcuts', desc: 'Press 1/2 or [ ] to switch between For You and Trending' },
   ];
 
   function loadSettings() {
@@ -450,8 +451,31 @@
     }
   }
 
+  function switchTab(mode) {
+    const tabs = [...document.querySelectorAll('button[role="tab"], button')]
+      .filter(button => /^(For You|Trending)$/i.test((button.innerText || '').trim()));
+    if (!tabs.length) {
+      toast('Tabs not found');
+      return;
+    }
+    let target;
+    if (mode === 'forYou') target = tabs.findIndex(t => /for you/i.test(t.innerText));
+    else if (mode === 'trending') target = tabs.findIndex(t => /trending/i.test(t.innerText));
+    else {
+      const current = tabs.findIndex(t => t.getAttribute('aria-selected') === 'true');
+      target = ((current < 0 ? 0 : current) + mode + tabs.length) % tabs.length;
+    }
+    if (target < 0) target = 0;
+    const tab = tabs[target];
+    if (tab && tab.getAttribute('aria-selected') !== 'true') {
+      tab.click();
+      toast(`Switched to ${tab.innerText.trim()}`);
+    }
+  }
+
   const HELP_ROWS = [
     ['Up / Down or K / J', 'Previous / next post'],
+    ['1 / 2 or [ / ]', 'Switch For You / Trending tab'],
     ['Enter', 'Open selected post'],
     ['C', 'Copy selected post link'],
     ['M', 'Mute / unmute active video'],
@@ -518,18 +542,28 @@
       return;
     }
 
-    if (!settings.shortcuts) return;
+    if (!settings.shortcuts && !settings.tabShortcuts) return;
     if (event.ctrlKey || event.altKey || event.metaKey) return;
     if (isInteractive(event.target)) return;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
 
-    if (key === '?') {
+    if (settings.shortcuts && key === '?') {
       event.preventDefault();
       event.stopImmediatePropagation();
       toggleHelp();
       return;
     }
     if (event.shiftKey) return;
+
+    if (settings.tabShortcuts && (key === '1' || key === '2' || key === '[' || key === ']')) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (key === '1') switchTab('forYou');
+      else if (key === '2') switchTab('trending');
+      else switchTab(key === '[' ? -1 : 1);
+      return;
+    }
+    if (!settings.shortcuts) return;
 
     if ((key === 'j' || key === 'k') && settings.navigation) {
       event.preventDefault();
