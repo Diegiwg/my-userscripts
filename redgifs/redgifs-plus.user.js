@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.15.0
+// @version      0.16.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -49,6 +49,7 @@
     { id: 'markViewed', name: 'Mark as viewed', desc: 'Dims posts you have already opened/selected' },
     { id: 'localFavorites', name: 'Local favorites', desc: 'Star posts and keep a local saved list in the panel' },
     { id: 'bulkDownload', name: 'Bulk download', desc: 'Panel button to download all loaded posts as MP4' },
+    { id: 'qualityChoice', name: 'MP4 quality choice', desc: 'Choose original, mobile or silent MP4 for downloads' },
   ];
 
   function loadSettings() {
@@ -57,6 +58,7 @@
       blocklist: [],
       keywords: [],
       favorites: [],
+      mp4Quality: 'original',
     };
     try {
       const raw = localStorage.getItem(CONFIG.storageKey);
@@ -784,6 +786,15 @@
     }
   }
 
+  function mediaUrlForDownload(card) {
+    const base = mediaUrlFromCard(card);
+    if (!base) return null;
+    const quality = settings.mp4Quality || 'original';
+    if (quality === 'mobile') return base.replace(/\.mp4$/i, '-mobile.mp4');
+    if (quality === 'silent') return base.replace(/\.mp4$/i, '-silent.mp4');
+    return base;
+  }
+
   async function fetchMp4Blob(url) {
     const response = await fetch(url, { credentials: 'omit' });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -1155,7 +1166,7 @@
 
   async function handleDownload(button, card, kind) {
     if (button.disabled) return;
-    const url = mediaUrlFromCard(card);
+    const url = kind === 'mp4' ? mediaUrlForDownload(card) : mediaUrlFromCard(card);
     if (!url) {
       toast('No media URL found on this post');
       return;
@@ -1296,7 +1307,7 @@
   let copyObserver = null;
 
   async function copyMediaUrl(card) {
-    const url = mediaUrlFromCard(card);
+    const url = mediaUrlForDownload(card);
     if (!url) {
       toast('No media URL found on this post');
       return;
@@ -1725,7 +1736,7 @@
     const seen = new Set();
     for (const card of document.querySelectorAll(CONFIG.cardSelector)) {
       if (/^feed-module-/.test(card.dataset.feedItemId || '')) continue;
-      const url = mediaUrlFromCard(card);
+      const url = mediaUrlForDownload(card);
       if (url && !seen.has(url)) {
         seen.add(url);
         urls.push(url);
@@ -1853,6 +1864,32 @@
     bulkNote.textContent = 'Sequentially downloads every post currently loaded in the feed, one every 0.6s.';
     bulkSection.append(bulkTitle, bulkButton, bulkNote);
     container.appendChild(bulkSection);
+
+    const qualitySection = document.createElement('div');
+    qualitySection.className = 'rgp-extra';
+    qualitySection.dataset.rgpExtra = 'qualityChoice';
+    const qualityTitle = document.createElement('div');
+    qualityTitle.className = 'rgp-extra-title';
+    qualityTitle.textContent = 'MP4 quality';
+    const qualitySelect = document.createElement('select');
+    qualitySelect.id = 'rgp-quality-select';
+    for (const [value, label] of [
+      ['original', 'Original (HD, with audio)'],
+      ['mobile', 'Mobile (smaller file, with audio)'],
+      ['silent', 'Silent (no audio)'],
+    ]) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      option.selected = (settings.mp4Quality || 'original') === value;
+      qualitySelect.appendChild(option);
+    }
+    qualitySelect.addEventListener('change', () => {
+      settings.mp4Quality = qualitySelect.value;
+      saveSettings();
+    });
+    qualitySection.append(qualityTitle, qualitySelect);
+    container.appendChild(qualitySection);
   }
 
   function buildPanel() {

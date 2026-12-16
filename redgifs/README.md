@@ -87,6 +87,11 @@ All features are enabled by default and can be toggled independently in the scri
 - Collects the unique direct MP4 URLs from all currently loaded cards and downloads them sequentially with a 600 ms delay between files, updating the button with progress (`Downloading 1/N...`) and a final toast with ok/failed counts.
 - Stops if the feature is toggled off mid-run.
 
+### 14. MP4 quality choice
+
+- The panel has an MP4 quality select: **Original** (HD, with audio), **Mobile** (smaller file, with audio) or **Silent** (no audio), stored in `settings.mp4Quality`.
+- Uses the CDN variants `...mp4`, `...-mobile.mp4` and `...-silent.mp4`. Applies to the MP4 download button, the copy URL button and bulk download; GIF generation always uses the original file.
+
 ## Compatibility
 
 `@grant none` — works in Tampermonkey, Violentmonkey, Greasemonkey and equivalent managers, with no `GM_*` APIs.
