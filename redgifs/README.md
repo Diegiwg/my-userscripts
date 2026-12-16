@@ -92,6 +92,11 @@ All features are enabled by default and can be toggled independently in the scri
 - The panel has an MP4 quality select: **Original** (HD, with audio), **Mobile** (smaller file, with audio) or **Silent** (no audio), stored in `settings.mp4Quality`.
 - Uses the CDN variants `...mp4`, `...-mobile.mp4` and `...-silent.mp4`. Applies to the MP4 download button, the copy URL button and bulk download; GIF generation always uses the original file.
 
+### 15. GIF options
+
+- Panel inputs for **FPS**, **width (px)** and **max seconds** (validated/clamped), saved in `settings.gif` and applied to the next GIF generated.
+- Defaults remain 10 fps, 400 px, 5 seconds; lower values generate faster.
+
 ## Compatibility
 
 `@grant none` — works in Tampermonkey, Violentmonkey, Greasemonkey and equivalent managers, with no `GM_*` APIs.

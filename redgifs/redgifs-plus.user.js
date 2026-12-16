@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.16.0
+// @version      0.17.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -50,6 +50,7 @@
     { id: 'localFavorites', name: 'Local favorites', desc: 'Star posts and keep a local saved list in the panel' },
     { id: 'bulkDownload', name: 'Bulk download', desc: 'Panel button to download all loaded posts as MP4' },
     { id: 'qualityChoice', name: 'MP4 quality choice', desc: 'Choose original, mobile or silent MP4 for downloads' },
+    { id: 'gifOptions', name: 'GIF options', desc: 'Configure GIF fps, width and duration' },
   ];
 
   function loadSettings() {
@@ -59,6 +60,7 @@
       keywords: [],
       favorites: [],
       mp4Quality: 'original',
+      gif: { fps: 10, maxWidth: 400, maxSeconds: 5 },
     };
     try {
       const raw = localStorage.getItem(CONFIG.storageKey);
@@ -163,6 +165,9 @@
         border-radius: 6px; padding: 6px 8px; font: 12px 'DM Sans', sans-serif;
       }
       .rgp-extra textarea { min-height: 64px; resize: vertical; }
+      .rgp-extra-field { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+      .rgp-extra-field label { min-width: 110px; color: #bbb; font-size: 11px; }
+      .rgp-extra-field input { flex: 1; }
       .rgp-extra-btn {
         background: none; border: 1px solid #ebfa63; color: #ebfa63;
         border-radius: 6px; padding: 5px 10px; cursor: pointer;
@@ -1016,6 +1021,10 @@
     return mp4boxLoad;
   }
 
+  function gifOptions() {
+    return { ...CONFIG.gif, ...(settings.gif || {}) };
+  }
+
   // Fast path: demux with mp4box.js and decode frames directly with WebCodecs.
   async function extractFramesWebCodecs(arrayBuffer) {
     if (typeof VideoDecoder === 'undefined' || typeof EncodedVideoChunk === 'undefined') {
@@ -1047,13 +1056,13 @@
     });
     if (!samples.length) throw new Error('No samples');
     const last = samples[samples.length - 1];
-    const duration = Math.min(last.cts / last.timescale, CONFIG.gif.maxSeconds);
-    const scale = Math.min(1, CONFIG.gif.maxWidth / track.video.width);
+    const duration = Math.min(last.cts / last.timescale, gifOptions().maxSeconds);
+    const scale = Math.min(1, gifOptions().maxWidth / track.video.width);
     const width = Math.max(1, Math.round(track.video.width * scale));
     const height = Math.max(1, Math.round(track.video.height * scale));
     const targets = Array.from(
-      { length: Math.max(1, Math.ceil(duration * CONFIG.gif.fps)) },
-      (_, i) => Math.min(duration - 0.05, i / CONFIG.gif.fps)
+      { length: Math.max(1, Math.ceil(duration * gifOptions().fps)) },
+      (_, i) => Math.min(duration - 0.05, i / gifOptions().fps)
     );
 
     const canvas = document.createElement('canvas');
@@ -1083,7 +1092,7 @@
       });
       for (const sample of samples) {
         const seconds = sample.cts / sample.timescale;
-        if (seconds > CONFIG.gif.maxSeconds + 0.1) break;
+        if (seconds > gifOptions().maxSeconds + 0.1) break;
         decoder.decode(new EncodedVideoChunk({
           type: sample.is_sync ? 'key' : 'delta',
           timestamp: Math.round(seconds * 1e6),
@@ -1114,8 +1123,8 @@
         video.onerror = () => reject(new Error('Could not decode video'));
         video.load();
       });
-      const duration = Math.min(video.duration || CONFIG.gif.maxSeconds, CONFIG.gif.maxSeconds);
-      const scale = Math.min(1, CONFIG.gif.maxWidth / video.videoWidth);
+      const duration = Math.min(video.duration || gifOptions().maxSeconds, gifOptions().maxSeconds);
+      const scale = Math.min(1, gifOptions().maxWidth / video.videoWidth);
       const width = Math.max(1, Math.round(video.videoWidth * scale));
       const height = Math.max(1, Math.round(video.videoHeight * scale));
       const canvas = document.createElement('canvas');
@@ -1123,9 +1132,9 @@
       canvas.height = height;
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       const frames = [];
-      const count = Math.max(1, Math.ceil(duration * CONFIG.gif.fps));
+      const count = Math.max(1, Math.ceil(duration * gifOptions().fps));
       for (let i = 0; i < count; i++) {
-        const time = Math.max(0, Math.min(duration - 0.05, i / CONFIG.gif.fps));
+        const time = Math.max(0, Math.min(duration - 0.05, i / gifOptions().fps));
         video.currentTime = time;
         await Promise.race([
           new Promise(resolve => video.addEventListener('seeked', resolve, { once: true })),
@@ -1153,7 +1162,7 @@
     const { frames, width, height } = extracted;
     const palette = medianCutPalette(frames, 256);
     const indices = frameIndices(frames, palette);
-    const delayCs = Math.max(2, Math.round(100 / CONFIG.gif.fps));
+    const delayCs = Math.max(2, Math.round(100 / gifOptions().fps));
     return buildGif(frames, indices, palette, width, height, delayCs);
   }
 
@@ -1890,6 +1899,45 @@
     });
     qualitySection.append(qualityTitle, qualitySelect);
     container.appendChild(qualitySection);
+
+    const gifSection = document.createElement('div');
+    gifSection.className = 'rgp-extra';
+    gifSection.dataset.rgpExtra = 'gifOptions';
+    const gifTitle = document.createElement('div');
+    gifTitle.className = 'rgp-extra-title';
+    gifTitle.textContent = 'GIF options';
+    gifSection.appendChild(gifTitle);
+    for (const [key, label, min, max] of [
+      ['fps', 'FPS', 1, 30],
+      ['maxWidth', 'Width (px)', 100, 1200],
+      ['maxSeconds', 'Max seconds', 1, 30],
+    ]) {
+      const field = document.createElement('div');
+      field.className = 'rgp-extra-field';
+      const labelEl = document.createElement('label');
+      labelEl.textContent = label;
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.min = String(min);
+      input.max = String(max);
+      input.value = String(gifOptions()[key]);
+      input.dataset.gifOption = key;
+      input.addEventListener('change', () => {
+        const value = Number(input.value);
+        if (!Number.isFinite(value)) return;
+        const clamped = Math.min(max, Math.max(min, value));
+        input.value = String(clamped);
+        settings.gif = { ...gifOptions(), [key]: clamped };
+        saveSettings();
+      });
+      field.append(labelEl, input);
+      gifSection.appendChild(field);
+    }
+    const gifNote = document.createElement('div');
+    gifNote.className = 'rgp-extra-note';
+    gifNote.textContent = 'Applied to the next GIF generated. Lower FPS/width/size is faster.';
+    gifSection.appendChild(gifNote);
+    container.appendChild(gifSection);
   }
 
   function buildPanel() {
