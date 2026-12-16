@@ -22,10 +22,10 @@ Both features are enabled by default and can be toggled independently in the scr
 
 ### 3. Download media
 
-- Adds **MP4** and **GIF** buttons to the sidebar of each post that has media loaded.
+- Adds **MP4** and **GIF** buttons to the sidebar of each post that has media loaded, in the same style and position as the site's own buttons (before the "more" button): a 32×32 stroke icon and a label, reusing the site's button class.
 - **MP4** downloads the direct file from `media.redgifs.com` — the original video, with its audio track.
 - **GIF** generates a silent, looping GIF in the browser (RedGifs has no server-side `.gif` variant). Defaults: 10 fps, 400 px wide, up to 5 seconds — change `CONFIG.gif` to adjust.
-- Button status changes to `...`, then `OK` or `ERR`, and a toast reports the result. The feature can be toggled off in the panel, which also removes the injected buttons.
+- Button label changes to `...`, then `OK` or `ERR`, and a toast reports the result. The feature can be toggled off in the panel, which also removes the injected buttons.
 
 ## Compatibility
 
@@ -60,5 +60,6 @@ Notes:
 - The real scroll container is `.App.nav.desktop.scrolled` (an ancestor of `.previewFeed`); that is the element `scrollIntoView` moves.
 - The **For You** tab requires login; without it the site shows "You must be logged in to view the 'For You' feed". The script works there when logged in.
 - The player uses blob URLs, so downloads derive the direct MP4 from the poster image (`...-mobile.jpg` -> `....mp4`). `media.redgifs.com` sends `Access-Control-Allow-Origin` for the RedGifs origin, so a plain `fetch()` works with `@grant none` — no `GM_*` APIs needed.
-- The GIF encoder is self-contained: median-cut palette, nearest-color mapping and LZW compression, producing an animated GIF89a with an infinite-loop extension.
+- The GIF encoder is self-contained: median-cut palette, nearest-color mapping and LZW compression, producing an animated GIF89a with an infinite-loop extension. GIF bytes are written into a single preallocated `Uint8Array` instead of growing a JS array.
+- GIF frame extraction prefers **WebCodecs** (`VideoDecoder`): `mp4box.js` (loaded on demand from jsDelivr) demuxes the MP4, samples are decoded directly into `VideoFrame`s, and the raw `avcC` box body is passed as the decoder `description`. This cut GIF generation from ~4.3 s to ~1.5 s on a test post. If `VideoDecoder` or the script load fails, it falls back to seeking a `<video>` element and reading frames through canvas.
 - To add a new function: register it in `FEATURES`, implement the logic, and handle its id in `applyFeature()`. The control panel is generated from the registry.

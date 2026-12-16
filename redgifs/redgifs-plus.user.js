@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.4.0
+// @version      0.5.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -109,14 +109,7 @@
       .rgp-footer { margin-top: 12px; text-align: right; }
       .rgp-reset { background: none; border: 1px solid #444; color: #bbb; border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 11px; }
       .rgp-reset:hover { border-color: #ebfa63; color: #ebfa63; }
-      .rgp-dl-btn {
-        display: block; min-width: 46px; padding: 4px 6px;
-        background: #161617; color: #ebfa63;
-        border: 1px solid #ebfa63; border-radius: 6px;
-        font: 700 11px 'DM Sans', sans-serif; cursor: pointer;
-      }
-      .rgp-dl-btn:hover { background: #ebfa63; color: #161617; }
-      .rgp-dl-btn.busy { opacity: .6; cursor: progress; }
+      .rgp-dl-btn.busy { opacity: .55; cursor: progress; }
       .rgp-toast {
         position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
         z-index: 2147483647; background: #161617; color: #eee;
@@ -579,42 +572,151 @@
     return bytes;
   }
 
-  function buildGif(frames, indicesPerFrame, width, height, delayCs) {
-    const bytes = [];
-    const word = value => bytes.push(value & 0xff, (value >> 8) & 0xff);
-    bytes.push(0x47, 0x49, 0x46, 0x38, 0x39, 0x61); // GIF89a
+  function buildGif(frames, indicesPerFrame, palette, width, height, delayCs) {
+    const compressed = indicesPerFrame.map(indices => lzwEncode(8, indices));
+    let total = 6 + 7 + 768 + 19 + 1; // header, LSD, GCT, loop extension, trailer
+    for (const data of compressed) {
+      total += 8 + 10 + 1 + Math.ceil(data.length / 255) + data.length + 1;
+    }
+    const bytes = new Uint8Array(total);
+    let p = 0;
+    const byte = value => { bytes[p++] = value & 0xff; };
+    const word = value => { bytes[p++] = value & 0xff; bytes[p++] = (value >> 8) & 0xff; };
+
+    byte(0x47); byte(0x49); byte(0x46); byte(0x38); byte(0x39); byte(0x61); // GIF89a
     word(width);
     word(height);
-    bytes.push(0xf7, 0x00, 0x00); // global color table, 256 entries
-    const palette = medianCutPalette(frames, 256);
-    for (const color of palette) bytes.push(color[0], color[1], color[2]);
-    bytes.push(0x21, 0xff, 0x0b); // NETSCAPE2.0: loop forever
-    for (const char of 'NETSCAPE2.0') bytes.push(char.charCodeAt(0));
-    bytes.push(0x03, 0x01, 0x00, 0x00, 0x00);
-    for (const indices of indicesPerFrame) {
-      bytes.push(0x21, 0xf9, 0x04, 0x00); // graphic control extension
-      word(delayCs);
-      bytes.push(0x00, 0x00);
-      bytes.push(0x2c); // image descriptor
-      word(0);
-      word(0);
-      word(width);
-      word(height);
-      bytes.push(0x00);
-      bytes.push(8); // LZW minimum code size
-      const compressed = lzwEncode(8, indices);
-      for (let i = 0; i < compressed.length; i += 255) {
-        const chunk = compressed.slice(i, i + 255);
-        bytes.push(chunk.length, ...chunk);
-      }
-      bytes.push(0x00);
+    byte(0xf7); byte(0x00); byte(0x00); // global color table, 256 entries
+    for (const color of palette) {
+      byte(color[0]); byte(color[1]); byte(color[2]);
     }
-    bytes.push(0x3b); // trailer
-    return new Blob([new Uint8Array(bytes)], { type: 'image/gif' });
+    byte(0x21); byte(0xff); byte(0x0b); // NETSCAPE2.0: loop forever
+    for (const char of 'NETSCAPE2.0') byte(char.charCodeAt(0));
+    byte(0x03); byte(0x01); byte(0x00); byte(0x00); byte(0x00);
+    for (const data of compressed) {
+      byte(0x21); byte(0xf9); byte(0x04); byte(0x00); // graphic control extension
+      word(delayCs);
+      byte(0x00); byte(0x00);
+      byte(0x2c); // image descriptor
+      word(0); word(0); word(width); word(height);
+      byte(0x00);
+      byte(8); // LZW minimum code size
+      for (let i = 0; i < data.length; i += 255) {
+        const chunk = data.slice(i, i + 255);
+        byte(chunk.length);
+        for (const value of chunk) byte(value);
+      }
+      byte(0x00);
+    }
+    byte(0x3b); // trailer
+    return new Blob([bytes], { type: 'image/gif' });
   }
 
-  async function makeGifBlob(mp4Blob) {
-    const sourceUrl = URL.createObjectURL(mp4Blob);
+  let mp4boxLoad = null;
+  function loadMp4Box() {
+    if (window.MP4Box) return Promise.resolve(true);
+    if (mp4boxLoad) return mp4boxLoad;
+    mp4boxLoad = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/mp4box@0.5.2/dist/mp4box.all.min.js';
+      script.onload = () => window.MP4Box ? resolve(true) : reject(new Error('MP4Box not available'));
+      script.onerror = () => reject(new Error('MP4Box script blocked'));
+      document.head.appendChild(script);
+      window.setTimeout(() => reject(new Error('MP4Box load timeout')), 15000);
+    }).catch(error => {
+      mp4boxLoad = null;
+      throw error;
+    });
+    return mp4boxLoad;
+  }
+
+  // Fast path: demux with mp4box.js and decode frames directly with WebCodecs.
+  async function extractFramesWebCodecs(arrayBuffer) {
+    if (typeof VideoDecoder === 'undefined' || typeof EncodedVideoChunk === 'undefined') {
+      throw new Error('WebCodecs unavailable');
+    }
+    await loadMp4Box();
+    const buffer = arrayBuffer.slice(0);
+    buffer.fileStart = 0;
+    const mp4 = window.MP4Box.createFile();
+    const info = await new Promise((resolve, reject) => {
+      mp4.onReady = resolve;
+      mp4.onError = reject;
+      mp4.appendBuffer(buffer);
+      mp4.flush();
+    });
+    const track = info.videoTracks.find(t => t.video && t.video.width);
+    if (!track) throw new Error('No video track');
+    const entry = mp4.getTrackById(track.id).mdia.minf.stbl.stsd.entries[0];
+    const avc = entry.avcC || entry.hvcC;
+    if (!avc) throw new Error('No codec description');
+    // The avcC box body is the decoder description; mp4box's parsed SPS/PPS
+    // fields are not reliable across versions, so slice the raw box bytes.
+    const description = new Uint8Array(buffer.slice(avc.start + avc.hdr_size, avc.start + avc.size));
+    const samples = await new Promise(resolve => {
+      mp4.setExtractionOptions(track.id, null, { nbSamples: 100000 });
+      mp4.start();
+      mp4.onSamples = (id, user, list) => resolve(list);
+      mp4.flush();
+    });
+    if (!samples.length) throw new Error('No samples');
+    const last = samples[samples.length - 1];
+    const duration = Math.min(last.cts / last.timescale, CONFIG.gif.maxSeconds);
+    const scale = Math.min(1, CONFIG.gif.maxWidth / track.video.width);
+    const width = Math.max(1, Math.round(track.video.width * scale));
+    const height = Math.max(1, Math.round(track.video.height * scale));
+    const targets = Array.from(
+      { length: Math.max(1, Math.ceil(duration * CONFIG.gif.fps)) },
+      (_, i) => Math.min(duration - 0.05, i / CONFIG.gif.fps)
+    );
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const frames = [];
+    let targetIndex = 0;
+    const errors = [];
+    const decoder = new VideoDecoder({
+      output: frame => {
+        if (targetIndex < targets.length && frame.timestamp / 1e6 >= targets[targetIndex]) {
+          ctx.drawImage(frame, 0, 0, width, height);
+          frames.push({ data: ctx.getImageData(0, 0, width, height).data });
+          targetIndex++;
+        }
+        frame.close();
+      },
+      error: error => errors.push(String(error)),
+    });
+    try {
+      decoder.configure({
+        codec: track.codec,
+        codedWidth: track.video.width,
+        codedHeight: track.video.height,
+        description,
+      });
+      for (const sample of samples) {
+        const seconds = sample.cts / sample.timescale;
+        if (seconds > CONFIG.gif.maxSeconds + 0.1) break;
+        decoder.decode(new EncodedVideoChunk({
+          type: sample.is_sync ? 'key' : 'delta',
+          timestamp: Math.round(seconds * 1e6),
+          duration: Math.round(sample.duration / sample.timescale * 1e6),
+          data: sample.data,
+        }));
+      }
+      await decoder.flush();
+    } finally {
+      if (decoder.state !== 'closed') decoder.close();
+    }
+    if (errors.length) throw new Error(errors[0]);
+    if (!frames.length) throw new Error('No frames decoded');
+    return { frames, width, height };
+  }
+
+  // Fallback: seek the video element and read frames back through canvas.
+  async function extractFramesVideo(arrayBuffer) {
+    const sourceUrl = URL.createObjectURL(new Blob([arrayBuffer]));
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
@@ -646,9 +748,7 @@
         ctx.drawImage(video, 0, 0, width, height);
         frames.push({ data: ctx.getImageData(0, 0, width, height).data });
       }
-      const indices = frameIndices(frames, medianCutPalette(frames, 256));
-      const delayCs = Math.max(2, Math.round(100 / CONFIG.gif.fps));
-      return buildGif(frames, indices, width, height, delayCs);
+      return { frames, width, height };
     } finally {
       video.removeAttribute('src');
       video.load();
@@ -656,8 +756,25 @@
     }
   }
 
+  async function makeGifBlob(mp4Blob) {
+    const arrayBuffer = await mp4Blob.arrayBuffer();
+    let extracted;
+    try {
+      extracted = await extractFramesWebCodecs(arrayBuffer);
+    } catch (_) {
+      extracted = await extractFramesVideo(arrayBuffer);
+    }
+    const { frames, width, height } = extracted;
+    const palette = medianCutPalette(frames, 256);
+    const indices = frameIndices(frames, palette);
+    const delayCs = Math.max(2, Math.round(100 / CONFIG.gif.fps));
+    return buildGif(frames, indices, palette, width, height, delayCs);
+  }
+
   function setButtonState(button, text, busy) {
-    button.textContent = text;
+    const label = button.querySelector('.label');
+    if (label) label.textContent = text;
+    else button.textContent = text;
     button.classList.toggle('busy', !!busy);
   }
 
@@ -693,25 +810,54 @@
     }
   }
 
+  const DOWNLOAD_ICON = 'M12 3v11m0 0l4-4m-4 4l-4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2';
+
+  function makeSidebarButton(card, kind) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    // Reuse the site's button class so sizing, color and label styling match.
+    button.className = 'LikeButton rgp-dl-btn';
+    button.dataset.rgpDownload = kind;
+    button.title = kind === 'mp4' ? 'Download MP4 (with audio)' : 'Download GIF (no audio)';
+    button.setAttribute('aria-label', button.title);
+
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '32');
+    svg.setAttribute('height', '32');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', DOWNLOAD_ICON);
+    path.setAttribute('stroke', '#EFEEF0');
+    path.setAttribute('stroke-width', '2');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(path);
+
+    const label = document.createElement('span');
+    label.className = 'label';
+    label.textContent = kind.toUpperCase();
+    button.append(svg, label);
+    button.addEventListener('click', event => {
+      event.stopPropagation();
+      handleDownload(button, card, kind);
+    });
+    return button;
+  }
+
   function addDownloadButtons(card) {
     const sidebar = card.querySelector('.sideBar');
     if (!sidebar || !mediaUrlFromCard(card)) return;
     if (sidebar.querySelector('[data-rgp-download]')) return;
+    // insertBefore requires a direct child; querySelector can match a nested
+    // button from another module, so resolve the owning <li> first.
+    const moreItem = [...sidebar.children].find(li => li.querySelector('button.MoreButton'));
     for (const kind of ['mp4', 'gif']) {
       const item = document.createElement('li');
       item.className = 'sideBarItem';
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'rgp-dl-btn';
-      button.dataset.rgpDownload = kind;
-      button.title = kind === 'mp4' ? 'Download MP4 (with audio)' : 'Download GIF (no audio)';
-      button.textContent = kind.toUpperCase();
-      button.addEventListener('click', event => {
-        event.stopPropagation();
-        handleDownload(button, card, kind);
-      });
-      item.appendChild(button);
-      sidebar.appendChild(item);
+      item.appendChild(makeSidebarButton(card, kind));
+      sidebar.insertBefore(item, moreItem || null);
     }
   }
 
