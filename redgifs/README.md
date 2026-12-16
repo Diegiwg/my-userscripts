@@ -64,6 +64,11 @@ All features are enabled by default and can be toggled independently in the scri
 - Cards whose hashtags match a blocked tag, or whose username contains a blocked creator string, get hidden via `data-rgp-blocked` and an injected CSS rule.
 - Independent toggle: turning it off removes the attribute and the injected style.
 
+### 10. Keyword filter
+
+- Adds a second textarea in the panel (one keyword/phrase per line) stored in `settings.keywords`.
+- Hides any card whose visible text contains a keyword, using `data-rgp-keyword-hidden` and its own style. Independent toggle.
+
 ## Compatibility
 
 `@grant none` — works in Tampermonkey, Violentmonkey, Greasemonkey and equivalent managers, with no `GM_*` APIs.

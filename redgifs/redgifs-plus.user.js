@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.11.0
+// @version      0.12.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -43,12 +43,14 @@
     { id: 'rememberPosition', name: 'Remember position', desc: 'Restores the last selected post after a reload' },
     { id: 'tabShortcuts', name: 'Tab shortcuts', desc: 'Press 1/2 or [ ] to switch between For You and Trending' },
     { id: 'tagBlocklist', name: 'Tag / creator blocklist', desc: 'Hide posts matching tags or creators in your list' },
+    { id: 'keywordFilter', name: 'Keyword filter', desc: 'Hide posts whose description/text contains any keyword' },
   ];
 
   function loadSettings() {
     const defaults = {
       ...Object.fromEntries(FEATURES.map(f => [f.id, true])),
       blocklist: [],
+      keywords: [],
     };
     try {
       const raw = localStorage.getItem(CONFIG.storageKey);
@@ -689,6 +691,9 @@
     } else if (id === 'tagBlocklist') {
       if (settings.tagBlocklist) startBlocklist();
       else stopBlocklist();
+    } else if (id === 'keywordFilter') {
+      if (settings.keywordFilter) startKeywordFilter();
+      else stopKeywordFilter();
     }
     // Navigation is read directly in the keydown handler, no side effect here.
   }
@@ -1398,6 +1403,64 @@
   }
 
   // ------------------------------------------------------------------
+  // Keyword filter
+  // ------------------------------------------------------------------
+  let keywordTimer = null;
+  let keywordObserver = null;
+
+  function keywordTerms() {
+    return (settings.keywords || [])
+      .map(term => String(term).toLowerCase().trim())
+      .filter(Boolean);
+  }
+
+  function ensureKeywordStyle() {
+    if (document.getElementById('rgp-keyword-style')) return;
+    const style = document.createElement('style');
+    style.id = 'rgp-keyword-style';
+    style.textContent = '[data-rgp-keyword-hidden] { display: none !important; }';
+    document.head.appendChild(style);
+  }
+
+  function sweepKeywords() {
+    if (!settings.keywordFilter) return;
+    const terms = keywordTerms();
+    for (const card of document.querySelectorAll(CONFIG.cardSelector)) {
+      if (/^feed-module-/.test(card.dataset.feedItemId || '')) continue;
+      const text = (card.innerText || '').toLowerCase();
+      if (terms.length && terms.some(term => text.includes(term))) {
+        card.setAttribute('data-rgp-keyword-hidden', '');
+      } else {
+        card.removeAttribute('data-rgp-keyword-hidden');
+      }
+    }
+  }
+
+  function startKeywordFilter() {
+    if (keywordTimer) return;
+    ensureKeywordStyle();
+    keywordObserver = new MutationObserver(() => sweepKeywords());
+    keywordObserver.observe(document.documentElement, { childList: true, subtree: true });
+    keywordTimer = window.setInterval(sweepKeywords, CONFIG.downloadSweepMs);
+    sweepKeywords();
+  }
+
+  function stopKeywordFilter() {
+    if (keywordTimer) {
+      window.clearInterval(keywordTimer);
+      keywordTimer = null;
+    }
+    if (keywordObserver) {
+      keywordObserver.disconnect();
+      keywordObserver = null;
+    }
+    for (const card of document.querySelectorAll('[data-rgp-keyword-hidden]')) {
+      card.removeAttribute('data-rgp-keyword-hidden');
+    }
+    document.getElementById('rgp-keyword-style')?.remove();
+  }
+
+  // ------------------------------------------------------------------
   // Control panel
   // ------------------------------------------------------------------
   function updateExtrasVisibility() {
@@ -1427,6 +1490,27 @@
     note.textContent = 'One tag or creator per line (commas also work). Matching posts are hidden.';
     section.append(title, textarea, note);
     container.appendChild(section);
+
+    const keywordSection = document.createElement('div');
+    keywordSection.className = 'rgp-extra';
+    keywordSection.dataset.rgpExtra = 'keywordFilter';
+    const keywordTitle = document.createElement('div');
+    keywordTitle.className = 'rgp-extra-title';
+    keywordTitle.textContent = 'Blocked keywords';
+    const keywordInput = document.createElement('textarea');
+    keywordInput.id = 'rgp-keyword-input';
+    keywordInput.placeholder = 'keyword or phrase, one per line';
+    keywordInput.value = (settings.keywords || []).join('\n');
+    keywordInput.addEventListener('input', () => {
+      settings.keywords = keywordInput.value.split(/\n+/).map(s => s.trim()).filter(Boolean);
+      saveSettings();
+      sweepKeywords();
+    });
+    const keywordNote = document.createElement('div');
+    keywordNote.className = 'rgp-extra-note';
+    keywordNote.textContent = 'One keyword per line. Posts whose text contains any keyword are hidden.';
+    keywordSection.append(keywordTitle, keywordInput, keywordNote);
+    container.appendChild(keywordSection);
   }
 
   function buildPanel() {
@@ -1535,6 +1619,7 @@
     if (settings.hideAds) applyHideAds();
     if (settings.copyUrl) startCopy();
     if (settings.tagBlocklist) startBlocklist();
+    if (settings.keywordFilter) startKeywordFilter();
     restoreLastPosition();
   }
 
