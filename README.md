@@ -1,26 +1,29 @@
 # My Userscripts
 
-Coleção pessoal de userscripts (Tampermonkey / Violentmonkey / Greasemonkey) para sites que uso. Cada script fica no seu próprio diretório, seguindo o mesmo espírito do [`my-skills`](https://github.com/Diegiwg/my-skills).
+Personal collection of userscripts (Tampermonkey / Violentmonkey / Greasemonkey) for sites I use. Each script lives in its own directory, following the same idea as [`my-skills`](https://github.com/Diegiwg/my-skills).
 
-## Estrutura
+## Structure
 
 ```
 <site>/
-├── <nome>.user.js   # script principal, com metadados @name/@match/@version
-└── README.md         # o que o script faz, como instalar, notas
+├── <name>.user.js   # main script, with @name/@match/@version metadata
+└── README.md         # what it does, how to install, notes
 ```
 
-## Convenções
+## Conventions
 
-- Arquivos de script terminam em `.user.js` para serem reconhecidos pelos gerenciadores.
-- Todo script declara `@name`, `@version`, `@description`, `@author`, `@match` e `@grant` no cabeçalho.
-- Prefira `@grant none` quando não precisar de privilégios especiais.
-- Mudanças com `feat:` / `fix:` / `docs:` no commit, como em `my-skills`.
+- Script files end in `.user.js` so managers recognize them.
+- Every script declares `@name`, `@version`, `@description`, `@author`, `@match` and `@grant` in its header.
+- Prefer `@grant none` when no special privileges are needed.
+- Commits use `feat:` / `fix:` / `docs:`, as in `my-skills`.
+- All code, docs and comments are written in English.
 
-## Instalação
+## Installation
 
-Abra a URL `raw` de um `.user.js` e instale no Tampermonkey/Violentmonkey, ou use o link de instalação do script quando existir.
+Open the raw URL of a `.user.js` and install it in Tampermonkey/Violentmonkey, or use the script's install link when available.
+
+> This repository is private, so raw URLs require GitHub access. You can also import the local file from the Tampermonkey dashboard (`Utilities -> Import from file`).
 
 ## Scripts
 
-_(nenhum ainda — o primeiro em discussão é para `redgifs.com`)_
+- [`redgifs/redgifs-plus.user.js`](redgifs/README.md) — arrow-key post navigation with infinite feed, centered selection and For You/Trending support, plus video autoplay/loop. Features are toggled from an in-page control panel.

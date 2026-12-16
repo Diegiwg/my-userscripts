@@ -1,28 +1,44 @@
-# RedGifs — navegação de posts com ↑/↓
+# RedGifs Plus
 
-Primeiro userscript do repositório. Atua no feed inicial do RedGifs (`/`), nas abas **For You** e **Trending**.
+A single userscript for RedGifs with arrow-key post navigation and video autoplay. It works on the home feed (`/`), on both the **For You** and **Trending** tabs, and on video pages.
 
-## O que faz (v0.1.0)
+## Features
 
-- Intercepta `ArrowUp`/`ArrowDown` **antes** do handler do site (que dá scroll de uma tela no `.previewFeed`).
-- Move um "cursor" entre os cards `[data-feed-item-id]` do feed ativo, em ordem visual (linha por linha).
-- Centraliza o post selecionado na tela com `scrollIntoView({ behavior: 'smooth', block: 'center' })`.
-- Destaca o card selecionado com um anel na cor de destaque do site.
-- Ao passar do último card carregado, empurra o feed até o fim para disparar o carregamento infinito e continua a navegação nos cards novos (não "para" no fim).
-- Ignora as setas quando você está digitando em um campo ou usando Ctrl/Alt/Meta/Shift.
+Both features are enabled by default and can be toggled independently in the script's control panel (the `R+` button at the bottom-right of the page). Settings are saved in `localStorage`.
 
-## Compatibilidade
+### 1. Arrow-key navigation
 
-`@grant none` — funciona em Tampermonkey, Violentmonkey, Greasemonkey e equivalentes, sem depender de APIs `GM_*`.
+- Intercepts `ArrowUp`/`ArrowDown` **before** the site's own handler (which scrolls the feed by one screen).
+- Moves a cursor between `[data-feed-item-id]` cards of the active feed, in visual order (row by row).
+- Centers the selected post with `scrollIntoView({ behavior: 'smooth', block: 'center' })`.
+- Highlights the selected card with a ring in the site's accent color.
+- When moving past the last loaded card, pushes the feed to the bottom to trigger the site's infinite loading and continues with the new cards. If nothing more loads, it wraps back to the first card.
+- Ignores the arrow keys while typing in a field or when Ctrl/Alt/Meta/Shift is held.
 
-## Instalação
+### 2. Autoplay + loop
 
-Instale o arquivo `redgifs-post-nav.user.js` pelo link `raw` do GitHub (depois de publicado) ou abra o arquivo local no gerenciador de userscripts.
+- Forces every `<video>` to `loop`, `muted`, `playsinline`, `autoplay` and calls `play()` automatically.
+- A `MutationObserver` catches new videos (the site only mounts a player on the active card), and a 500 ms interval resumes any video that got paused.
+
+## Compatibility
+
+`@grant none` — works in Tampermonkey, Violentmonkey, Greasemonkey and equivalent managers, with no `GM_*` APIs.
+
+## Installation
+
+Open `redgifs-plus.user.js` in your userscript manager, or use the raw URL:
 
 ```text
-https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/redgifs/redgifs-post-nav.user.js
+https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/redgifs/redgifs-plus.user.js
 ```
 
-## Notas técnicas
+> The repository is private. To install from the raw URL, use a GitHub link with access to your account, or import the local file from the Tampermonkey dashboard (`Utilities -> Import from file`).
 
-O site registra seu próprio listener de setas em `window` (fase `bubble`) e rola `document.querySelector('.previewFeed')`. O script usa um listener em fase `capture` com `preventDefault()` + `stopImmediatePropagation()` para tomar precedência. A seleção inicial usa o card sob o centro da viewport, mesma heurística usada pelo próprio site.
+## Implementation notes
+
+- The site registers its own arrow-key handler on `window` (bubble phase) and scrolls `.previewFeed`. The script uses a capture-phase listener with `preventDefault()` + `stopImmediatePropagation()` to take precedence.
+- The initial selection uses the card under the center of the viewport, the same heuristic the site uses.
+- The selected card is marked with `data-rgpn-selected` instead of a CSS class: the site's React rewrites card `className` on every render, but preserves custom data attributes.
+- The real scroll container is `.App.nav.desktop.scrolled` (an ancestor of `.previewFeed`); that is the element `scrollIntoView` moves.
+- The **For You** tab requires login; without it the site shows "You must be logged in to view the 'For You' feed". The script works there when logged in.
+- To add a new function: register it in `FEATURES`, implement the logic, and handle its id in `applyFeature()`. The control panel is generated from the registry.
