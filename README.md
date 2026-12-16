@@ -22,7 +22,7 @@ Personal collection of userscripts (Tampermonkey / Violentmonkey / Greasemonkey)
 
 Open the raw URL of a `.user.js` and install it in Tampermonkey/Violentmonkey, or use the script's install link when available.
 
-> This repository is private, so raw URLs require GitHub access. You can also import the local file from the Tampermonkey dashboard (`Utilities -> Import from file`).
+You can also import the local file from the Tampermonkey dashboard (`Utilities -> Import from file`).
 
 ## Scripts
 

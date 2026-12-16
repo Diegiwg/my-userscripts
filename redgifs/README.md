@@ -32,7 +32,7 @@ Open `redgifs-plus.user.js` in your userscript manager, or use the raw URL:
 https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/redgifs/redgifs-plus.user.js
 ```
 
-> The repository is private. To install from the raw URL, use a GitHub link with access to your account, or import the local file from the Tampermonkey dashboard (`Utilities -> Import from file`).
+You can also import the local file from the Tampermonkey dashboard (`Utilities -> Import from file`).
 
 ## Implementation notes
 
