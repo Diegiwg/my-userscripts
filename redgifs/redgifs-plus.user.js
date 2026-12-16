@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.24.0
+// @version      0.25.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -59,6 +59,7 @@
     { id: 'lightbox', name: 'Lightbox preview', desc: 'Open the selected post in a fullscreen player (L)' },
     { id: 'volumeMemory', name: 'Volume memory', desc: 'Remember mute/volume across posts and reloads' },
     { id: 'playerTweaks', name: 'Player tweaks', desc: 'Force HD direct playback and control playback speed' },
+    { id: 'layoutModes', name: 'Layout modes', desc: 'Default, theater (wide column), clean (hide nav/footer) or both' },
   ];
 
   function loadSettings() {
@@ -73,6 +74,7 @@
       trim: { start: 0, end: 0 },
       playbackSpeed: 1,
       hdPlayback: true,
+      layoutMode: 'default',
     };
     try {
       const raw = localStorage.getItem(CONFIG.storageKey);
@@ -945,6 +947,8 @@
     } else if (id === 'playerTweaks') {
       if (settings.playerTweaks) startPlayerTweaks();
       else stopPlayerTweaks();
+    } else if (id === 'layoutModes') {
+      applyLayout();
     }
     // Navigation is read directly in the keydown handler, no side effect here.
   }
@@ -2213,6 +2217,36 @@
   }
 
   // ------------------------------------------------------------------
+  // Layout modes
+  // ------------------------------------------------------------------
+  function applyLayout() {
+    const existing = document.getElementById('rgp-layout-style');
+    if (existing) existing.remove();
+    if (!settings.layoutModes || !settings.layoutMode || settings.layoutMode === 'default') return;
+    const mode = settings.layoutMode;
+    const wide = mode === 'theater' || mode === 'theater-clean';
+    const clean = mode === 'clean' || mode === 'theater-clean';
+    const css = [
+      wide ? `
+        .previewFeed {
+          width: min(900px, calc(100vw - 240px)) !important;
+          max-width: none !important;
+          margin-left: auto !important;
+          margin-right: auto !important;
+        }
+        .homeFeed, .page.homePage.feed { width: 100% !important; max-width: none !important; }
+      ` : '',
+      clean ? `
+        .topNav, .ApplicationFooter, .fullScreenNav, .legalLinks { display: none !important; }
+      ` : '',
+    ].join('\n');
+    const style = document.createElement('style');
+    style.id = 'rgp-layout-style';
+    style.textContent = css;
+    document.head.appendChild(style);
+  }
+
+  // ------------------------------------------------------------------
   // Control panel
   // ------------------------------------------------------------------
   function updateExtrasVisibility() {
@@ -2462,6 +2496,34 @@
     playerNote.textContent = 'HD swaps the active video source from the site blob to the original MP4.';
     playerSection.appendChild(playerNote);
     container.appendChild(playerSection);
+
+    const layoutSection = document.createElement('div');
+    layoutSection.className = 'rgp-extra';
+    layoutSection.dataset.rgpExtra = 'layoutModes';
+    const layoutTitle = document.createElement('div');
+    layoutTitle.className = 'rgp-extra-title';
+    layoutTitle.textContent = 'Layout mode';
+    const layoutSelect = document.createElement('select');
+    layoutSelect.id = 'rgp-layout-select';
+    for (const [value, label] of [
+      ['default', 'Default'],
+      ['theater', 'Theater (wider centered feed)'],
+      ['clean', 'Clean (hide top nav and footer)'],
+      ['theater-clean', 'Theater + clean'],
+    ]) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      option.selected = (settings.layoutMode || 'default') === value;
+      layoutSelect.appendChild(option);
+    }
+    layoutSelect.addEventListener('change', () => {
+      settings.layoutMode = layoutSelect.value;
+      saveSettings();
+      applyLayout();
+    });
+    layoutSection.append(layoutTitle, layoutSelect);
+    container.appendChild(layoutSection);
   }
 
   function buildPanel() {
@@ -2576,6 +2638,7 @@
     if (settings.autoAdvance) startAutoAdvance();
     if (settings.pauseInactive) startPauseInactive();
     if (settings.playerTweaks) startPlayerTweaks();
+    applyLayout();
     restoreLastPosition();
   }
 

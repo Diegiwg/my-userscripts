@@ -132,6 +132,11 @@ All features are enabled by default and can be toggled independently in the scri
 - Panel **Playback speed** select (0.5x–2x) applied to all videos, stored in `settings.playbackSpeed`.
 - **Force HD** checkbox (`settings.hdPlayback`): when the active post video source is a `blob:` URL, swaps it once per post to the original direct `.mp4` from `media.redgifs.com` and resumes playback. Toggling the feature off resets playback rate to 1x.
 
+### 23. Layout modes
+
+- Panel **Layout mode** select stored in `settings.layoutMode`: **Default**, **Theater** (wider centered feed column), **Clean** (hide `.topNav`, `.ApplicationFooter`, `.fullScreenNav`, `.legalLinks`) or **Theater + clean**.
+- Implemented as an injected `<style id="rgp-layout-style">`; toggling the feature off removes it.
+
 ## Compatibility
 
 ## Compatibility
