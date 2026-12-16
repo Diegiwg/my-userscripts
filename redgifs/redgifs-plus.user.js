@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.21.0
+// @version      0.22.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -55,6 +55,7 @@
     { id: 'trimClip', name: 'Trim / clip', desc: 'Set a start and end time range for the GIF' },
     { id: 'autoAdvance', name: 'Auto-advance', desc: 'Move to the next post when the video ends (loop off)' },
     { id: 'pauseInactive', name: 'Pause inactive videos', desc: 'Only play the active/selected post; pause the rest' },
+    { id: 'lightbox', name: 'Lightbox preview', desc: 'Open the selected post in a fullscreen player (L)' },
   ];
 
   function loadSettings() {
@@ -191,6 +192,21 @@
       .rgp-fav-remove { background: none; border: 0; color: #aaa; cursor: pointer; font-size: 14px; line-height: 1; }
       .rgp-fav-remove:hover { color: #ebfa63; }
       #rgp-favorites-list { max-height: 140px; overflow-y: auto; }
+      #rgp-lightbox {
+        position: fixed; inset: 0; z-index: 2147483647;
+        display: flex; align-items: center; justify-content: center;
+        background: rgba(0,0,0,.92);
+      }
+      #rgp-lightbox[hidden] { display: none; }
+      .rgp-lb-box { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 92vw; max-height: 94vh; }
+      #rgp-lb-video { max-width: 92vw; max-height: 84vh; background: #000; border-radius: 8px; }
+      .rgp-lb-caption { color: #ccc; font: 12px 'DM Sans', sans-serif; }
+      .rgp-lb-close {
+        position: fixed; top: 16px; right: 20px; width: 36px; height: 36px;
+        background: #161617; color: #ebfa63; border: 1px solid #ebfa63;
+        border-radius: 50%; font-size: 22px; line-height: 1; cursor: pointer;
+      }
+      .rgp-lb-close:hover { background: #ebfa63; color: #161617; }
     `;
     document.head.appendChild(style);
   }
@@ -534,6 +550,7 @@
     ['M', 'Mute / unmute active video'],
     ['Space', 'Play / pause active video'],
     ['F', 'Fullscreen active post'],
+    ['L', 'Open / close lightbox preview'],
     ['?', 'Toggle this help'],
     ['Esc', 'Close this help'],
   ];
@@ -578,6 +595,32 @@
   // scrolls the feed. We capture first and stop that handler from running.
   window.addEventListener('keydown', event => {
     if (isEditable(event.target)) return;
+    const lightbox = document.getElementById('rgp-lightbox');
+    const lightboxOpen = lightbox && !lightbox.hidden;
+    if (lightboxOpen) {
+      const lower = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeLightbox();
+        return;
+      }
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      if (settings.navigation && !event.shiftKey &&
+        (event.key === 'ArrowDown' || event.key === 'ArrowUp' || lower === 'j' || lower === 'k')) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        move((event.key === 'ArrowDown' || lower === 'j') ? 1 : -1);
+        window.setTimeout(updateLightbox, 120);
+        return;
+      }
+      if (lower === 'l') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        closeLightbox();
+        return;
+      }
+      return;
+    }
     const help = document.getElementById('rgp-help');
     const helpOpen = help && !help.hidden;
     if (event.key === 'Escape' && helpOpen) {
@@ -642,6 +685,10 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       toggleFullscreen();
+    } else if (key === 'l' && settings.lightbox) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      openLightbox();
     }
   }, { capture: true });
 
@@ -832,6 +879,8 @@
     } else if (id === 'pauseInactive') {
       if (settings.pauseInactive) startPauseInactive();
       else stopPauseInactive();
+    } else if (id === 'lightbox') {
+      if (!settings.lightbox) closeLightbox();
     }
     // Navigation is read directly in the keydown handler, no side effect here.
   }
@@ -1942,6 +1991,94 @@
       if (done || failed) {
         toast(failed ? `Bulk done: ${done} ok, ${failed} failed` : `Bulk downloaded ${done} file(s)`);
       }
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Lightbox preview
+  // ------------------------------------------------------------------
+  function ensureLightbox() {
+    if (document.getElementById('rgp-lightbox')) return;
+    const overlay = document.createElement('div');
+    overlay.id = 'rgp-lightbox';
+    overlay.hidden = true;
+    const box = document.createElement('div');
+    box.className = 'rgp-lb-box';
+    const video = document.createElement('video');
+    video.id = 'rgp-lb-video';
+    video.controls = true;
+    video.loop = true;
+    video.playsInline = true;
+    video.autoplay = true;
+    video.muted = true;
+    const caption = document.createElement('div');
+    caption.id = 'rgp-lb-caption';
+    caption.className = 'rgp-lb-caption';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'rgp-lb-close';
+    close.textContent = '\u00d7';
+    close.title = 'Close (Esc)';
+    close.addEventListener('click', closeLightbox);
+    box.append(video, caption, close);
+    overlay.appendChild(box);
+    overlay.addEventListener('click', event => {
+      if (event.target === overlay) closeLightbox();
+    });
+    document.body.appendChild(overlay);
+  }
+
+  function selectedCardForLightbox() {
+    const id = selectedPostId();
+    if (id) {
+      const card = [...document.querySelectorAll(CONFIG.cardSelector)]
+        .find(c => c.dataset.feedItemId === id);
+      if (card && mediaUrlFromCard(card)) return card;
+    }
+    return document.querySelector('.GifPreview_isActive');
+  }
+
+  function updateLightbox() {
+    const overlay = document.getElementById('rgp-lightbox');
+    if (!overlay || overlay.hidden) return;
+    const card = selectedCardForLightbox();
+    const url = card ? mediaUrlFromCard(card) : null;
+    const video = document.getElementById('rgp-lb-video');
+    const caption = document.getElementById('rgp-lb-caption');
+    if (!url) {
+      toast('No media for this post');
+      closeLightbox();
+      return;
+    }
+    if (video.dataset.src !== url) {
+      video.dataset.src = url;
+      video.src = url;
+      video.muted = true;
+      try {
+        const result = video.play();
+        if (result && typeof result.catch === 'function') result.catch(() => {});
+      } catch (_) { /* autoplay blocked until user interaction */ }
+    }
+    caption.textContent = `${card.dataset.feedItemId} - Up/Down move - Esc close`;
+  }
+
+  function openLightbox() {
+    if (!settings.lightbox) return;
+    ensureLightbox();
+    const overlay = document.getElementById('rgp-lightbox');
+    overlay.hidden = false;
+    updateLightbox();
+  }
+
+  function closeLightbox() {
+    const overlay = document.getElementById('rgp-lightbox');
+    if (overlay) overlay.hidden = true;
+    const video = document.getElementById('rgp-lb-video');
+    if (video) {
+      try { video.pause(); } catch (_) {}
+      video.removeAttribute('src');
+      video.dataset.src = '';
+      try { video.load(); } catch (_) {}
     }
   }
 

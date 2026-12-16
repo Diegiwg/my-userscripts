@@ -117,6 +117,11 @@ All features are enabled by default and can be toggled independently in the scri
 - Only videos in the active (`.GifPreview_isActive`) or selected post are allowed to play; any other `<video>` is paused by a MutationObserver + 500 ms sweep.
 - The autoplay sweep skips paused-inactive videos, so they are not resumed until they become active/selected.
 
+### 20. Lightbox preview
+
+- Press `L` to open the selected post in a fullscreen overlay with a native `<video controls>` player loaded from the direct MP4 URL.
+- While open: `↑`/`↓` or `J`/`K` move between posts and update the lightbox media; `Esc` or `L` closes it (`×` button and backdrop click also close). Disabling the feature closes any open lightbox.
+
 ## Compatibility
 
 ## Compatibility
