@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.18.0
+// @version      0.19.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -52,6 +52,7 @@
     { id: 'qualityChoice', name: 'MP4 quality choice', desc: 'Choose original, mobile or silent MP4 for downloads' },
     { id: 'gifOptions', name: 'GIF options', desc: 'Configure GIF fps, width and duration' },
     { id: 'filenameTemplate', name: 'Filename template', desc: 'Customize download names with {id}, {creator}, {date}' },
+    { id: 'trimClip', name: 'Trim / clip', desc: 'Set a start and end time range for the GIF' },
   ];
 
   function loadSettings() {
@@ -63,6 +64,7 @@
       mp4Quality: 'original',
       gif: { fps: 10, maxWidth: 400, maxSeconds: 5 },
       filenameTemplateStr: '{id}',
+      trim: { start: 0, end: 0 },
     };
     try {
       const raw = localStorage.getItem(CONFIG.storageKey);
@@ -1056,6 +1058,19 @@
     return { ...CONFIG.gif, ...(settings.gif || {}) };
   }
 
+  function gifTimeRange(totalDuration) {
+    const gif = gifOptions();
+    const total = Math.max(0.05, totalDuration || 0);
+    const trim = settings.trim || {};
+    let start = settings.trimClip ? Math.max(0, Number(trim.start) || 0) : 0;
+    start = Math.min(start, Math.max(0, total - 0.05));
+    let end;
+    if (settings.trimClip && Number(trim.end) > start) end = Math.min(total, Number(trim.end));
+    else end = Math.min(total, start + gif.maxSeconds);
+    if (end <= start) end = Math.min(total, start + 0.1);
+    return { start, end, duration: end - start };
+  }
+
   // Fast path: demux with mp4box.js and decode frames directly with WebCodecs.
   async function extractFramesWebCodecs(arrayBuffer) {
     if (typeof VideoDecoder === 'undefined' || typeof EncodedVideoChunk === 'undefined') {
@@ -1087,13 +1102,15 @@
     });
     if (!samples.length) throw new Error('No samples');
     const last = samples[samples.length - 1];
-    const duration = Math.min(last.cts / last.timescale, gifOptions().maxSeconds);
+    const total = last.cts / last.timescale;
+    const range = gifTimeRange(total);
+    const fps = gifOptions().fps;
     const scale = Math.min(1, gifOptions().maxWidth / track.video.width);
     const width = Math.max(1, Math.round(track.video.width * scale));
     const height = Math.max(1, Math.round(track.video.height * scale));
     const targets = Array.from(
-      { length: Math.max(1, Math.ceil(duration * gifOptions().fps)) },
-      (_, i) => Math.min(duration - 0.05, i / gifOptions().fps)
+      { length: Math.max(1, Math.ceil(range.duration * fps)) },
+      (_, i) => Math.max(range.start, Math.min(range.end - 0.05, range.start + i / fps))
     );
 
     const canvas = document.createElement('canvas');
@@ -1123,7 +1140,7 @@
       });
       for (const sample of samples) {
         const seconds = sample.cts / sample.timescale;
-        if (seconds > gifOptions().maxSeconds + 0.1) break;
+        if (seconds > range.end + 0.1) break;
         decoder.decode(new EncodedVideoChunk({
           type: sample.is_sync ? 'key' : 'delta',
           timestamp: Math.round(seconds * 1e6),
@@ -1154,7 +1171,7 @@
         video.onerror = () => reject(new Error('Could not decode video'));
         video.load();
       });
-      const duration = Math.min(video.duration || gifOptions().maxSeconds, gifOptions().maxSeconds);
+      const range = gifTimeRange(video.duration || gifOptions().maxSeconds);
       const scale = Math.min(1, gifOptions().maxWidth / video.videoWidth);
       const width = Math.max(1, Math.round(video.videoWidth * scale));
       const height = Math.max(1, Math.round(video.videoHeight * scale));
@@ -1163,9 +1180,9 @@
       canvas.height = height;
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       const frames = [];
-      const count = Math.max(1, Math.ceil(duration * gifOptions().fps));
+      const count = Math.max(1, Math.ceil(range.duration * gifOptions().fps));
       for (let i = 0; i < count; i++) {
-        const time = Math.max(0, Math.min(duration - 0.05, i / gifOptions().fps));
+        const time = Math.max(range.start, Math.min(range.end - 0.05, range.start + i / gifOptions().fps));
         video.currentTime = time;
         await Promise.race([
           new Promise(resolve => video.addEventListener('seeked', resolve, { once: true })),
@@ -1992,6 +2009,41 @@
     filenameNote.textContent = 'Placeholders: {id}, {creator}, {date}. Used for MP4 and GIF downloads.';
     filenameSection.append(filenameTitle, filenameInput, filenameNote);
     container.appendChild(filenameSection);
+
+    const trimSection = document.createElement('div');
+    trimSection.className = 'rgp-extra';
+    trimSection.dataset.rgpExtra = 'trimClip';
+    const trimTitle = document.createElement('div');
+    trimTitle.className = 'rgp-extra-title';
+    trimTitle.textContent = 'GIF trim / clip';
+    trimSection.appendChild(trimTitle);
+    for (const [key, label] of [['start', 'Start (s)'], ['end', 'End (s)']]) {
+      const field = document.createElement('div');
+      field.className = 'rgp-extra-field';
+      const labelEl = document.createElement('label');
+      labelEl.textContent = label;
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.min = '0';
+      input.max = '600';
+      input.value = String((settings.trim && settings.trim[key]) || 0);
+      input.dataset.trimField = key;
+      input.addEventListener('change', () => {
+        let value = Number(input.value);
+        if (!Number.isFinite(value)) value = 0;
+        value = Math.min(600, Math.max(0, value));
+        input.value = String(value);
+        settings.trim = { ...(settings.trim || {}), [key]: value };
+        saveSettings();
+      });
+      field.append(labelEl, input);
+      trimSection.appendChild(field);
+    }
+    const trimNote = document.createElement('div');
+    trimNote.className = 'rgp-extra-note';
+    trimNote.textContent = 'End 0 = use the GIF max seconds from the start point.';
+    trimSection.appendChild(trimNote);
+    container.appendChild(trimSection);
   }
 
   function buildPanel() {

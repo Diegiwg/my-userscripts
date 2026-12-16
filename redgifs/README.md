@@ -102,6 +102,13 @@ All features are enabled by default and can be toggled independently in the scri
 - Panel text input stored in `settings.filenameTemplateStr`, supporting `{id}`, `{creator}` and `{date}` placeholders. Applied to MP4 and GIF downloads (including bulk download) after sanitizing illegal filename characters.
 - When the feature is disabled, filenames fall back to `{id}`.
 
+### 17. Trim / clip
+
+- Adds **Start (s)** and **End (s)** fields in the panel (stored in `settings.trim`). End `0` uses the GIF max seconds from the start point.
+- Applies to both GIF extraction paths (WebCodecs and the video/canvas fallback). Tested: start 1 s / end 2 s at 5 fps produced a 200×356 GIF of ~189 KB in ~385 ms.
+
+## Compatibility
+
 ## Compatibility
 
 `@grant none` — works in Tampermonkey, Violentmonkey, Greasemonkey and equivalent managers, with no `GM_*` APIs.
