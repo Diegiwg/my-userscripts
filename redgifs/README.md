@@ -48,6 +48,11 @@ All features are enabled by default and can be toggled independently in the scri
 - Adds a **URL** button to each post's sidebar (same native style, placed before MP4/GIF) that copies the direct `media.redgifs.com/...mp4` link to the clipboard.
 - Independent of the download feature; toggling it off removes the button.
 
+### 7. Remember position
+
+- Saves the selected post ID in `localStorage` (`rg-plus-last-post`) whenever a post is selected.
+- On load, waits for the feed cards and restores the selection, scrolling it to the center. Toggling the feature off stops saving/restoring.
+
 ## Compatibility
 
 `@grant none` — works in Tampermonkey, Violentmonkey, Greasemonkey and equivalent managers, with no `GM_*` APIs.

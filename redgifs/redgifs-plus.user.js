@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.8.0
+// @version      0.9.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -27,6 +27,7 @@
     downloadSweepMs: 1000,
     gif: { fps: 10, maxWidth: 400, maxSeconds: 5 },
     storageKey: 'rg-plus-settings-v1',
+    lastPostKey: 'rg-plus-last-post',
   };
 
   // Feature registry. To add a new feature: register it here, implement the
@@ -39,6 +40,7 @@
     { id: 'hideAds', name: 'Hide ads & modules', desc: 'Removes the live ad button and sponsored feed modules' },
     { id: 'shortcuts', name: 'Extra shortcuts', desc: 'J/K posts, Enter open, C copy link, M mute, Space play/pause, F fullscreen, ? help' },
     { id: 'copyUrl', name: 'Copy media URL', desc: 'Adds a URL button to copy the direct MP4 link' },
+    { id: 'rememberPosition', name: 'Remember position', desc: 'Restores the last selected post after a reload' },
   ];
 
   function loadSettings() {
@@ -238,11 +240,36 @@
     clearHighlight();
     card.setAttribute(CONFIG.selectedAttr, '');
     navState.selectedId = card.dataset.feedItemId || null;
+    if (settings.rememberPosition && navState.selectedId) {
+      try { localStorage.setItem(CONFIG.lastPostKey, navState.selectedId); } catch (_) {}
+    }
     try {
       card.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
     } catch (_) {
       card.scrollIntoView({ block: 'center' });
     }
+  }
+
+  function restoreLastPosition() {
+    if (!settings.rememberPosition) return;
+    let id = null;
+    try { id = localStorage.getItem(CONFIG.lastPostKey); } catch (_) { return; }
+    if (!id) return;
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      if (!settings.rememberPosition) {
+        window.clearInterval(timer);
+        return;
+      }
+      const card = [...document.querySelectorAll(CONFIG.cardSelector)]
+        .find(c => c.dataset.feedItemId === id);
+      if (card) {
+        window.clearInterval(timer);
+        select(card);
+      } else if (++tries > 20) {
+        window.clearInterval(timer);
+      }
+    }, 500);
   }
 
   function scrollableOf(feed) {
@@ -603,6 +630,8 @@
     } else if (id === 'copyUrl') {
       if (settings.copyUrl) startCopy();
       else stopCopy();
+    } else if (id === 'rememberPosition') {
+      if (settings.rememberPosition) restoreLastPosition();
     }
     // Navigation is read directly in the keydown handler, no side effect here.
   }
@@ -1336,6 +1365,7 @@
     if (settings.download) startDownloads();
     if (settings.hideAds) applyHideAds();
     if (settings.copyUrl) startCopy();
+    restoreLastPosition();
   }
 
   if (document.readyState === 'loading') {
