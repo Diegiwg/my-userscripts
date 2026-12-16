@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.10.0
+// @version      0.11.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -42,10 +42,14 @@
     { id: 'copyUrl', name: 'Copy media URL', desc: 'Adds a URL button to copy the direct MP4 link' },
     { id: 'rememberPosition', name: 'Remember position', desc: 'Restores the last selected post after a reload' },
     { id: 'tabShortcuts', name: 'Tab shortcuts', desc: 'Press 1/2 or [ ] to switch between For You and Trending' },
+    { id: 'tagBlocklist', name: 'Tag / creator blocklist', desc: 'Hide posts matching tags or creators in your list' },
   ];
 
   function loadSettings() {
-    const defaults = Object.fromEntries(FEATURES.map(f => [f.id, true]));
+    const defaults = {
+      ...Object.fromEntries(FEATURES.map(f => [f.id, true])),
+      blocklist: [],
+    };
     try {
       const raw = localStorage.getItem(CONFIG.storageKey);
       return raw ? { ...defaults, ...JSON.parse(raw) } : defaults;
@@ -94,6 +98,7 @@
       #rgp-panel {
         position: fixed; right: 16px; bottom: 70px; z-index: 2147483647;
         width: 300px; max-width: calc(100vw - 32px);
+        max-height: calc(100vh - 96px); overflow-y: auto;
         background: #1b1b1d; color: #eee;
         border: 1px solid #333; border-radius: 12px;
         box-shadow: 0 12px 40px rgba(0,0,0,.7);
@@ -139,6 +144,21 @@
       .rgp-help-row { display: flex; gap: 12px; padding: 5px 0; border-top: 1px solid #2b2b2e; }
       .rgp-help-key { min-width: 110px; color: #ebfa63; font-family: monospace; font-size: 12px; }
       .rgp-help-desc { color: #ddd; }
+      .rgp-extra { border-top: 1px solid #2b2b2e; margin-top: 8px; padding-top: 10px; }
+      .rgp-extra[hidden] { display: none; }
+      .rgp-extra-title { font-weight: 600; margin-bottom: 6px; }
+      .rgp-extra-note { color: #999; font-size: 11px; margin-top: 4px; }
+      .rgp-extra textarea, .rgp-extra input[type="text"], .rgp-extra input[type="number"], .rgp-extra select {
+        width: 100%; background: #111; color: #eee; border: 1px solid #333;
+        border-radius: 6px; padding: 6px 8px; font: 12px 'DM Sans', sans-serif;
+      }
+      .rgp-extra textarea { min-height: 64px; resize: vertical; }
+      .rgp-extra-btn {
+        background: none; border: 1px solid #ebfa63; color: #ebfa63;
+        border-radius: 6px; padding: 5px 10px; cursor: pointer;
+        font: 600 11px 'DM Sans', sans-serif; margin-top: 6px;
+      }
+      .rgp-extra-btn:hover { background: #ebfa63; color: #161617; }
     `;
     document.head.appendChild(style);
   }
@@ -666,6 +686,9 @@
       else stopCopy();
     } else if (id === 'rememberPosition') {
       if (settings.rememberPosition) restoreLastPosition();
+    } else if (id === 'tagBlocklist') {
+      if (settings.tagBlocklist) startBlocklist();
+      else stopBlocklist();
     }
     // Navigation is read directly in the keydown handler, no side effect here.
   }
@@ -1299,8 +1322,113 @@
   }
 
   // ------------------------------------------------------------------
+  // Tag / creator blocklist
+  // ------------------------------------------------------------------
+  let blockTimer = null;
+  let blockObserver = null;
+
+  function blockTerms() {
+    return (settings.blocklist || [])
+      .map(term => String(term).toLowerCase().replace(/^#/, '').trim())
+      .filter(Boolean);
+  }
+
+  function ensureBlockStyle() {
+    if (document.getElementById('rgp-blocklist-style')) return;
+    const style = document.createElement('style');
+    style.id = 'rgp-blocklist-style';
+    style.textContent = '[data-rgp-blocked] { display: none !important; }';
+    document.head.appendChild(style);
+  }
+
+  function cardBlockInfo(card) {
+    const tokens = new Set();
+    for (const match of (card.innerText || '').matchAll(/#([^\s#]+)/g)) {
+      tokens.add(match[1].toLowerCase());
+    }
+    for (const el of card.querySelectorAll('.tags li, .tags a, .tag')) {
+      const token = (el.textContent || '').trim().replace(/^#/, '').toLowerCase();
+      if (token) tokens.add(token);
+    }
+    const userEl = card.querySelector(
+      '.userName, [class*="userName"], [class*="username"], a[href^="/users/"]');
+    return { tokens, creator: (userEl?.textContent || '').trim().toLowerCase() };
+  }
+
+  function matchesBlocklist(card, terms) {
+    const { tokens, creator } = cardBlockInfo(card);
+    return terms.some(term => tokens.has(term) || (creator && creator.includes(term)));
+  }
+
+  function sweepBlocklist() {
+    if (!settings.tagBlocklist) return;
+    const terms = blockTerms();
+    for (const card of document.querySelectorAll(CONFIG.cardSelector)) {
+      if (/^feed-module-/.test(card.dataset.feedItemId || '')) continue;
+      if (terms.length && matchesBlocklist(card, terms)) {
+        card.setAttribute('data-rgp-blocked', '');
+      } else {
+        card.removeAttribute('data-rgp-blocked');
+      }
+    }
+  }
+
+  function startBlocklist() {
+    if (blockTimer) return;
+    ensureBlockStyle();
+    blockObserver = new MutationObserver(() => sweepBlocklist());
+    blockObserver.observe(document.documentElement, { childList: true, subtree: true });
+    blockTimer = window.setInterval(sweepBlocklist, CONFIG.downloadSweepMs);
+    sweepBlocklist();
+  }
+
+  function stopBlocklist() {
+    if (blockTimer) {
+      window.clearInterval(blockTimer);
+      blockTimer = null;
+    }
+    if (blockObserver) {
+      blockObserver.disconnect();
+      blockObserver = null;
+    }
+    for (const card of document.querySelectorAll('[data-rgp-blocked]')) {
+      card.removeAttribute('data-rgp-blocked');
+    }
+    document.getElementById('rgp-blocklist-style')?.remove();
+  }
+
+  // ------------------------------------------------------------------
   // Control panel
   // ------------------------------------------------------------------
+  function updateExtrasVisibility() {
+    for (const el of document.querySelectorAll('[data-rgp-extra]')) {
+      el.hidden = !settings[el.dataset.rgpExtra];
+    }
+  }
+
+  function buildExtras(container) {
+    const section = document.createElement('div');
+    section.className = 'rgp-extra';
+    section.dataset.rgpExtra = 'tagBlocklist';
+    const title = document.createElement('div');
+    title.className = 'rgp-extra-title';
+    title.textContent = 'Blocked tags / creators';
+    const textarea = document.createElement('textarea');
+    textarea.id = 'rgp-blocklist-input';
+    textarea.placeholder = 'tag or creator, one per line';
+    textarea.value = (settings.blocklist || []).join('\n');
+    textarea.addEventListener('input', () => {
+      settings.blocklist = textarea.value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+      saveSettings();
+      sweepBlocklist();
+    });
+    const note = document.createElement('div');
+    note.className = 'rgp-extra-note';
+    note.textContent = 'One tag or creator per line (commas also work). Matching posts are hidden.';
+    section.append(title, textarea, note);
+    container.appendChild(section);
+  }
+
   function buildPanel() {
     if (document.getElementById('rgp-launch')) return;
     addPanelStyle();
@@ -1356,11 +1484,16 @@
         settings[feature.id] = checkbox.checked;
         saveSettings();
         applyFeature(feature.id);
+        updateExtrasVisibility();
       });
 
       row.append(checkbox, text);
       list.appendChild(row);
     }
+
+    const extras = document.createElement('div');
+    extras.id = 'rgp-extras';
+    buildExtras(extras);
 
     const footer = document.createElement('div');
     footer.className = 'rgp-footer';
@@ -1375,12 +1508,14 @@
       }
       saveSettings();
       for (const checkbox of list.querySelectorAll('input')) checkbox.checked = true;
+      updateExtrasVisibility();
     });
     footer.appendChild(reset);
 
-    panel.append(head, note, list, footer);
+    panel.append(head, note, list, extras, footer);
     document.body.appendChild(launch);
     document.body.appendChild(panel);
+    updateExtrasVisibility();
 
     launch.addEventListener('click', () => {
       panel.hidden = !panel.hidden;
@@ -1399,6 +1534,7 @@
     if (settings.download) startDownloads();
     if (settings.hideAds) applyHideAds();
     if (settings.copyUrl) startCopy();
+    if (settings.tagBlocklist) startBlocklist();
     restoreLastPosition();
   }
 

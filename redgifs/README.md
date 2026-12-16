@@ -58,6 +58,12 @@ All features are enabled by default and can be toggled independently in the scri
 - `1` switches to the **For You** tab, `2` to **Trending**; `[` and `]` cycle between them.
 - Clicks the site's own tab button, so it respects login requirements and normal feed loading.
 
+### 9. Tag / creator blocklist
+
+- The control panel shows a textarea (one tag or creator per line, commas also work) stored in `settings.blocklist`.
+- Cards whose hashtags match a blocked tag, or whose username contains a blocked creator string, get hidden via `data-rgp-blocked` and an injected CSS rule.
+- Independent toggle: turning it off removes the attribute and the injected style.
+
 ## Compatibility
 
 `@grant none` — works in Tampermonkey, Violentmonkey, Greasemonkey and equivalent managers, with no `GM_*` APIs.
