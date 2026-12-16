@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RedGifs Plus
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.19.0
+// @version      0.20.0
 // @description  RedGifs with a control panel: arrow-key post navigation, autoplay/loop, and more features the user can toggle.
 // @author       Diegiwg
 // @match        https://www.redgifs.com/*
@@ -53,6 +53,7 @@
     { id: 'gifOptions', name: 'GIF options', desc: 'Configure GIF fps, width and duration' },
     { id: 'filenameTemplate', name: 'Filename template', desc: 'Customize download names with {id}, {creator}, {date}' },
     { id: 'trimClip', name: 'Trim / clip', desc: 'Set a start and end time range for the GIF' },
+    { id: 'autoAdvance', name: 'Auto-advance', desc: 'Move to the next post when the video ends (loop off)' },
   ];
 
   function loadSettings() {
@@ -653,12 +654,14 @@
     if (video.dataset && video.dataset.rgAutoplay === '1') return;
     if (video.dataset) video.dataset.rgAutoplay = '1';
 
-    video.loop = true;
+    const loop = !settings.autoAdvance;
+    video.loop = loop;
     video.muted = true;
     video.defaultMuted = true;
     video.playsInline = true;
     video.autoplay = true;
-    video.setAttribute('loop', '');
+    if (loop) video.setAttribute('loop', '');
+    else video.removeAttribute('loop');
     video.setAttribute('muted', '');
     video.setAttribute('playsinline', '');
     video.setAttribute('autoplay', '');
@@ -667,7 +670,7 @@
   function tryPlay(video) {
     // RedGifs' player can have a 0x0 rect (CSS) even while active, so viewport
     // visibility is not a valid criterion here - only the paused state is.
-    if (!video.isConnected || !video.paused) return;
+    if (!video.isConnected || !video.paused || video.ended) return;
     if (video.dataset && video.dataset.rgpUserPaused === '1') return;
     try {
       const result = video.play();
@@ -701,6 +704,53 @@
     }
   }
 
+  let autoAdvTimer = null;
+  let autoAdvObserver = null;
+
+  function onVideoEnded() {
+    if (!settings.autoAdvance || navState.loading) return;
+    move(1);
+  }
+
+  function sweepAutoAdvance() {
+    if (!settings.autoAdvance) return;
+    for (const video of document.querySelectorAll('video')) {
+      if (video.dataset.rgpAdvance !== '1') {
+        video.dataset.rgpAdvance = '1';
+        video.addEventListener('ended', onVideoEnded);
+      }
+      if (video.loop) {
+        video.loop = false;
+        video.removeAttribute('loop');
+      }
+    }
+  }
+
+  function startAutoAdvance() {
+    if (autoAdvTimer) return;
+    autoAdvObserver = new MutationObserver(() => sweepAutoAdvance());
+    autoAdvObserver.observe(document.documentElement, { childList: true, subtree: true });
+    autoAdvTimer = window.setInterval(sweepAutoAdvance, CONFIG.autoplayIntervalMs);
+    sweepAutoAdvance();
+  }
+
+  function stopAutoAdvance() {
+    if (autoAdvTimer) {
+      window.clearInterval(autoAdvTimer);
+      autoAdvTimer = null;
+    }
+    if (autoAdvObserver) {
+      autoAdvObserver.disconnect();
+      autoAdvObserver = null;
+    }
+    for (const video of document.querySelectorAll('video')) {
+      if (settings.autoplay) {
+        video.loop = true;
+        video.setAttribute('loop', '');
+      }
+    }
+  }
+
   function applyFeature(id) {
     if (id === 'autoplay') {
       if (settings.autoplay) startAutoplay();
@@ -729,6 +779,9 @@
     } else if (id === 'localFavorites') {
       if (settings.localFavorites) startFavorites();
       else stopFavorites();
+    } else if (id === 'autoAdvance') {
+      if (settings.autoAdvance) startAutoAdvance();
+      else stopAutoAdvance();
     }
     // Navigation is read directly in the keydown handler, no side effect here.
   }
@@ -2155,6 +2208,7 @@
     if (settings.keywordFilter) startKeywordFilter();
     if (settings.markViewed) startViewed();
     if (settings.localFavorites) startFavorites();
+    if (settings.autoAdvance) startAutoAdvance();
     restoreLastPosition();
   }
 

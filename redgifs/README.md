@@ -107,6 +107,11 @@ All features are enabled by default and can be toggled independently in the scri
 - Adds **Start (s)** and **End (s)** fields in the panel (stored in `settings.trim`). End `0` uses the GIF max seconds from the start point.
 - Applies to both GIF extraction paths (WebCodecs and the video/canvas fallback). Tested: start 1 s / end 2 s at 5 fps produced a 200×356 GIF of ~189 KB in ~385 ms.
 
+### 18. Auto-advance
+
+- When enabled, turns off looping for videos and moves to the next post when the active video fires `ended`.
+- Restores looping when disabled (if autoplay is on). Works with or without the autoplay feature.
+
 ## Compatibility
 
 ## Compatibility
