@@ -14,7 +14,7 @@ A userscript inspired by [Reddit Multiple Accounts](https://addons.mozilla.org/e
 
 Open the panel with the **RS** button at the bottom-right, `Alt+A`, or the script's menu command in your userscript manager.
 
-The panel is a fixed-height modal (420 px) with a scrollable account list. While it is open, a backdrop plus `inert` blocks all mouse and keyboard input to Reddit, and focus is trapped inside the panel:
+The panel is a fixed-height modal (460 px) with a scrollable account list. It follows Reddit's dark/light theme via CSS variables (`html.theme-light`), shows each account's profile picture when available (also on the launcher), and displays a green/red validity indicator (`Valid · Nd left` / `Expired`) instead of a cookie count. While it is open, a backdrop plus `inert` blocks all mouse and keyboard input to Reddit, and focus is trapped inside the panel:
 
 - `↑`/`↓` or `J`/`K` — move between account rows and Anonymous
 - `Enter` / `Space` — switch to the focused account (or sign out on Anonymous)

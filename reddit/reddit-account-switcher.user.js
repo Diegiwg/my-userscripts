@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Account Switcher
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      1.0.0
+// @version      1.1.0
 // @description  Save multiple Reddit sessions and switch between accounts in one click, without logging out and back in.
 // @author       Diegiwg
 // @match        https://*.reddit.com/*
@@ -362,6 +362,10 @@
   }
 
   // #expand-user-drawer-button also exists when logged out; only these prove a login.
+  function domAvatarUrl() {
+    return document.querySelector('img[alt="User Avatar"]')?.src || null;
+  }
+
   function isLoggedInDom() {
     return !!(domUsername() ||
       document.querySelector('shreddit-app[user-logged-in="true"], after-login-toast-dispatcher'));
@@ -419,22 +423,27 @@
   // ~2 weeks gives enough time to log in again before the ~180-day session dies.
   const EXPIRY_WARNING_DAYS = 14;
 
-  function formatExpiry(cookies) {
-    const days = expiryDays(cookies);
-    if (days == null) return null;
-    if (days <= 0) return 'Session expired ⚠';
-    return `Expires in ${days}d${days <= EXPIRY_WARNING_DAYS ? ' ⚠' : ''}`;
+  function avatarNode(profile) {
+    const box = el('div', 'ras-avatar', profile.avatarUrl ? null : (profile.label || '?')[0].toUpperCase());
+    if (profile.avatarUrl) {
+      const img = el('img');
+      img.src = profile.avatarUrl;
+      img.alt = profile.label || '';
+      box.appendChild(img);
+    }
+    return box;
   }
 
   // A re-login issues a new reddit_session, so match by username too to
   // renew an expiring profile instead of creating a duplicate.
   async function upsertSession(cookies) {
-    const username = await detectUsername();
+    const [username, avatarUrl] = await Promise.all([detectUsername(), domAvatarUrl()]);
     const existing = findBySession(cookies) ||
       (username && profiles.find(p => p.username && p.username.toLowerCase() === username.toLowerCase()));
     if (existing) {
       await setProfileCookies(existing, cookies);
       existing.username = username || existing.username;
+      existing.avatarUrl = avatarUrl || existing.avatarUrl;
       saveProfiles();
       return { profile: existing, refreshed: true, username };
     }
@@ -442,6 +451,7 @@
       id: uid(),
       label: username || `Account ${profiles.length + 1}`,
       username,
+      avatarUrl,
       savedAt: Date.now(),
     };
     await setProfileCookies(profile, cookies);
@@ -593,75 +603,108 @@
     const style = document.createElement('style');
     style.id = 'ras-style';
     style.textContent = `
+      :root {
+        --ras-bg: #1b1b1d;
+        --ras-card: #222225;
+        --ras-border: #2f2f33;
+        --ras-text: #eee;
+        --ras-muted: #9a9aa0;
+        --ras-note: #84848a;
+        --ras-launch-bg: #161617;
+        --ras-toast-bg: #161617;
+        --ras-backdrop: rgba(0,0,0,.45);
+        --ras-anon-avatar: #3a3a3f;
+      }
+      html.theme-light, :root[data-theme="light"] {
+        --ras-bg: #ffffff;
+        --ras-card: #f6f7f8;
+        --ras-border: #d9dadd;
+        --ras-text: #161617;
+        --ras-muted: #576f76;
+        --ras-note: #6b6d72;
+        --ras-launch-bg: #ffffff;
+        --ras-toast-bg: #ffffff;
+        --ras-backdrop: rgba(0,0,0,.3);
+        --ras-anon-avatar: #b8bcc0;
+      }
       #ras-launch {
         position: fixed; right: 16px; bottom: 16px; z-index: 2147483645;
-        width: 44px; height: 44px; border-radius: 50%;
-        border: 1px solid #ff4500; background: #161617; color: #ff4500;
-        font: 700 14px system-ui, sans-serif; cursor: pointer;
-        box-shadow: 0 4px 18px rgba(0,0,0,.6);
+        width: 46px; height: 46px; border-radius: 50%; overflow: hidden;
+        border: 1px solid #ff4500; background: var(--ras-launch-bg); color: #ff4500;
+        font: 700 15px system-ui, sans-serif; cursor: pointer;
+        box-shadow: 0 4px 18px rgba(0,0,0,.3);
+        display: flex; align-items: center; justify-content: center; padding: 0;
       }
+      #ras-launch img { width: 100%; height: 100%; object-fit: cover; }
       #ras-launch:hover { background: #ff4500; color: #fff; }
       #ras-backdrop {
         position: fixed; inset: 0; z-index: 2147483646;
-        background: rgba(0,0,0,.45);
+        background: var(--ras-backdrop);
       }
       #ras-backdrop[hidden] { display: none; }
       #ras-panel {
-        position: fixed; right: 16px; bottom: 70px; z-index: 2147483647;
-        width: 300px; max-width: calc(100vw - 32px);
-        height: 420px; max-height: calc(100vh - 96px);
+        position: fixed; right: 16px; bottom: 76px; z-index: 2147483647;
+        width: 340px; max-width: calc(100vw - 32px);
+        height: 460px; max-height: calc(100vh - 102px);
         display: flex; flex-direction: column;
-        background: #1b1b1d; color: #eee;
-        border: 1px solid #333; border-radius: 12px;
-        box-shadow: 0 12px 40px rgba(0,0,0,.7);
-        font: 13px system-ui, sans-serif; padding: 14px;
+        background: var(--ras-bg); color: var(--ras-text);
+        border: 1px solid var(--ras-border); border-radius: 14px;
+        box-shadow: 0 12px 40px rgba(0,0,0,.35);
+        font: 13px system-ui, sans-serif; padding: 18px;
       }
       #ras-panel[hidden] { display: none; }
       #ras-panel:focus { outline: none; }
       .ras-head, .ras-status, .ras-section, #ras-save, .ras-note { flex: 0 0 auto; }
-      #ras-list-wrap { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 2px; }
-      .ras-account:focus-visible, #ras-close:focus-visible, #ras-save:focus-visible, .ras-icon-btn:focus-visible {
+      #ras-list-wrap { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 4px; }
+      .ras-account:focus-visible {
+        outline: none; box-shadow: 0 0 0 2px rgba(255,69,0,.55);
+      }
+      #ras-close:focus-visible, #ras-save:focus-visible, .ras-icon-btn:focus-visible {
         outline: 2px solid #ff4500; outline-offset: 2px;
       }
       .ras-head { display: flex; align-items: center; justify-content: space-between; }
-      .ras-title { font-size: 15px; font-weight: 700; color: #ff4500; }
-      .ras-close { background: none; border: 0; color: #aaa; font-size: 20px; cursor: pointer; line-height: 1; }
-      .ras-close:hover { color: #fff; }
-      .ras-status { color: #999; font-size: 11px; margin: 4px 0 12px; }
-      .ras-section { color: #999; font-size: 11px; font-weight: 600; margin: 10px 0 6px; text-transform: uppercase; letter-spacing: .04em; }
+      .ras-title { font-size: 16px; font-weight: 700; color: #ff4500; }
+      .ras-close { background: none; border: 0; color: var(--ras-muted); font-size: 20px; cursor: pointer; line-height: 1; }
+      .ras-close:hover { color: var(--ras-text); }
+      .ras-status { color: var(--ras-muted); font-size: 12px; margin: 8px 0 20px; }
+      .ras-section { color: var(--ras-note); font-size: 11px; font-weight: 600; margin: 0 0 12px; text-transform: uppercase; letter-spacing: .06em; }
       .ras-account {
-        display: flex; align-items: center; gap: 10px;
-        padding: 8px; margin-bottom: 6px; border: 1px solid #2b2b2e;
-        border-radius: 8px; background: #222225;
+        display: flex; align-items: center; gap: 12px;
+        padding: 12px; margin-bottom: 10px; border: 1px solid var(--ras-border);
+        border-radius: 10px; background: var(--ras-card);
       }
       .ras-account.is-active { border-color: #ff4500; }
       .ras-avatar {
-        width: 30px; height: 30px; border-radius: 50%; flex: 0 0 30px;
-        display: flex; align-items: center; justify-content: center;
-        background: #ff4500; color: #fff; font-weight: 700; font-size: 13px;
+        width: 38px; height: 38px; border-radius: 50%; flex: 0 0 38px;
+        display: flex; align-items: center; justify-content: center; overflow: hidden;
+        background: #ff4500; color: #fff; font-weight: 700; font-size: 15px;
       }
-      .ras-account.ras-anon .ras-avatar { background: #3a3a3f; }
+      .ras-avatar img { width: 100%; height: 100%; object-fit: cover; }
+      .ras-account.ras-anon .ras-avatar { background: var(--ras-anon-avatar); }
       .ras-info { flex: 1; min-width: 0; cursor: pointer; }
-      .ras-label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .ras-meta { color: #999; font-size: 10px; margin-top: 2px; }
-      .ras-account-btns { display: flex; gap: 4px; }
-      .ras-icon-btn { background: none; border: 0; color: #999; cursor: pointer; font-size: 14px; line-height: 1; padding: 4px; }
+      .ras-label { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .ras-meta { color: var(--ras-muted); font-size: 11px; margin-top: 4px; display: flex; align-items: center; gap: 6px; }
+      .ras-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 7px; background: #22c55e; }
+      .ras-account.is-expired .ras-dot { background: #ef4444; }
+      .ras-active-tag { color: #ff4500; font-weight: 700; }
+      .ras-account-btns { display: flex; gap: 6px; }
+      .ras-icon-btn { background: none; border: 0; color: var(--ras-muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 5px; }
       .ras-icon-btn:hover { color: #ff4500; }
       .ras-icon-btn:disabled { opacity: .5; cursor: not-allowed; }
       #ras-save {
-        width: 100%; margin-top: 10px; padding: 8px;
-        background: #ff4500; color: #fff; border: 0; border-radius: 8px;
-        font: 600 12px system-ui, sans-serif; cursor: pointer;
+        width: 100%; margin-top: 14px; padding: 10px;
+        background: #ff4500; color: #fff; border: 0; border-radius: 9px;
+        font: 600 13px system-ui, sans-serif; cursor: pointer;
       }
       #ras-save:hover { background: #e03d00; }
       #ras-save:disabled { opacity: .5; cursor: progress; }
-      .ras-note { color: #888; font-size: 10px; margin-top: 10px; line-height: 1.4; }
+      .ras-note { color: var(--ras-note); font-size: 10px; margin-top: 12px; line-height: 1.5; }
       .ras-toast {
         position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
-        z-index: 2147483647; background: #161617; color: #eee;
+        z-index: 2147483647; background: var(--ras-toast-bg); color: var(--ras-text);
         border: 1px solid #ff4500; border-radius: 8px; padding: 8px 14px;
         font: 12px system-ui, sans-serif; pointer-events: none;
-        box-shadow: 0 6px 24px rgba(0,0,0,.6); max-width: calc(100vw - 32px);
+        box-shadow: 0 6px 24px rgba(0,0,0,.3); max-width: calc(100vw - 32px);
       }
       .ras-toast.is-error { border-color: #d93900; }
       #ras-banner {
@@ -832,28 +875,34 @@
 
   function render() {
     if (!ui) return;
-    ui.launch.textContent = activeId
-      ? (profiles.find(p => p.id === activeId)?.label?.[0]?.toUpperCase() || 'RS')
-      : 'RS';
-    const activeLabel = profiles.find(p => p.id === activeId)?.label;
-    const statusName = currentUsername ? `Active: u/${currentUsername}` : activeLabel ? `Active: ${activeLabel}` : 'Anonymous';
+    const active = profiles.find(p => p.id === activeId);
+    ui.launch.replaceChildren();
+    if (active?.avatarUrl) {
+      const img = el('img');
+      img.src = active.avatarUrl;
+      img.alt = active.label || '';
+      ui.launch.appendChild(img);
+    } else {
+      ui.launch.textContent = active ? (active.label?.[0]?.toUpperCase() || 'RS') : 'RS';
+    }
+    const statusName = currentUsername ? `Active: u/${currentUsername}` : active ? `Active: ${active.label}` : 'Anonymous';
     ui.status.textContent = `${statusName} · ${profiles.length} saved`;
 
     ui.list.replaceChildren();
     for (const profile of profiles) {
-      const cookies = profileCookies(profile);
-      const row = el('div', `ras-account${profile.id === activeId ? ' is-active' : ''}`);
+      const days = expiryDays(profileCookies(profile));
+      const expired = days != null && days <= 0;
+      const row = el('div', `ras-account${profile.id === activeId ? ' is-active' : ''}${expired ? ' is-expired' : ''}`);
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
-      const avatar = el('div', 'ras-avatar', (profile.label || '?')[0].toUpperCase());
       const info = el('div', 'ras-info');
-      const parts = [];
-      if (profile.id === activeId) parts.push('ACTIVE');
-      if (profile.username && profile.username !== profile.label) parts.push(`u/${profile.username}`);
-      const expiry = formatExpiry(cookies);
-      if (expiry) parts.push(expiry);
-      parts.push(`${cookies.length} cookies`);
-      info.append(el('div', 'ras-label', profile.label), el('div', 'ras-meta', parts.join(' · ')));
+      const meta = el('div', 'ras-meta');
+      if (profile.id === activeId) meta.appendChild(el('span', 'ras-active-tag', 'ACTIVE'));
+      meta.appendChild(el('span', 'ras-dot'));
+      meta.appendChild(document.createTextNode(
+        expired ? 'Expired — log in again' : days != null ? `Valid · ${days}d left` : 'Valid'
+      ));
+      info.append(el('div', 'ras-label', profile.label), meta);
       info.title = 'Click to switch';
       info.addEventListener('click', () => switchToProfile(profile.id));
 
@@ -880,7 +929,7 @@
         render();
       });
       btns.append(rename, remove);
-      row.append(avatar, info, btns);
+      row.append(avatarNode(profile), info, btns);
       ui.list.appendChild(row);
     }
 
@@ -1026,7 +1075,15 @@
         if (!refreshed) toast(`Auto-saved ${profile.label}`, 'ok');
       }
       writeStore(CONFIG.activeKey, activeId);
-      if (activeId) syncActiveCookies(cookies, activeId);
+      if (activeId) {
+        syncActiveCookies(cookies, activeId);
+        const avatarUrl = domAvatarUrl();
+        const activeProfile = profiles.find(p => p.id === activeId);
+        if (avatarUrl && activeProfile && activeProfile.avatarUrl !== avatarUrl) {
+          activeProfile.avatarUrl = avatarUrl;
+          saveProfiles();
+        }
+      }
       currentUsername = currentUsername || await detectUsername();
       render();
       const active = profiles.find(p => p.id === activeId);
