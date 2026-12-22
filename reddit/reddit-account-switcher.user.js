@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Account Switcher
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      1.1.0
+// @version      1.2.0
 // @description  Save multiple Reddit sessions and switch between accounts in one click, without logging out and back in.
 // @author       Diegiwg
 // @match        https://*.reddit.com/*
@@ -26,10 +26,8 @@
     profilesKey: 'ras-profiles',
     vaultKey: 'ras-vault-key',
     activeKey: 'ras-active',
-    afterLoginKey: 'ras-after-login',
     skipCaptureKey: 'ras-skip-capture',
     channelName: 'ras-switch',
-    loginUrl: 'https://www.reddit.com/login/',
     // Let the "Switched..." toast render before the page reloads.
     reloadDelayMs: 350,
     toastMs: 3200,
@@ -460,31 +458,6 @@
     return { profile, refreshed: false, username };
   }
 
-  async function saveAccount() {
-    if (busy) return;
-    busy = true;
-    setBusy(true);
-    try {
-      const cookies = await listRedditCookies();
-      if (!hasAuth(cookies) || !isLoggedInDom()) {
-        writeStore(CONFIG.afterLoginKey, true);
-        location.href = CONFIG.loginUrl;
-        return;
-      }
-      const { profile, refreshed, username } = await upsertSession(cookies);
-      setActiveId(profile.id);
-      currentUsername = username || profile.username || null;
-      toast(refreshed ? `Already saved as ${profile.label} — session refreshed.` : `Saved ${profile.label}`, 'ok');
-      render();
-    } catch (e) {
-      toast(`Could not save: ${e.message}`, 'err');
-      showErrorBanner(e);
-    } finally {
-      busy = false;
-      setBusy(false);
-    }
-  }
-
   async function switchToProfile(id) {
     if (busy) return;
     const target = profiles.find(p => p.id === id);
@@ -614,6 +587,8 @@
         --ras-toast-bg: #161617;
         --ras-backdrop: rgba(0,0,0,.45);
         --ras-anon-avatar: #3a3a3f;
+        --ras-focus: rgba(160,160,170,.6);
+        --ras-active-bg: rgba(255,69,0,.14);
       }
       html.theme-light, :root[data-theme="light"] {
         --ras-bg: #ffffff;
@@ -626,6 +601,8 @@
         --ras-toast-bg: #ffffff;
         --ras-backdrop: rgba(0,0,0,.3);
         --ras-anon-avatar: #b8bcc0;
+        --ras-focus: rgba(90,90,100,.45);
+        --ras-active-bg: rgba(255,69,0,.1);
       }
       #ras-launch {
         position: fixed; right: 16px; bottom: 16px; z-index: 2147483645;
@@ -654,13 +631,21 @@
       }
       #ras-panel[hidden] { display: none; }
       #ras-panel:focus { outline: none; }
-      .ras-head, .ras-status, .ras-section, #ras-save, .ras-note { flex: 0 0 auto; }
-      #ras-list-wrap { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 4px; }
+      .ras-head, .ras-status, .ras-section, .ras-note { flex: 0 0 auto; }
+      #ras-list-wrap { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 4px 4px 0; }
       .ras-account:focus-visible {
-        outline: none; box-shadow: 0 0 0 2px rgba(255,69,0,.55);
+        outline: none; box-shadow: inset 0 0 0 2px var(--ras-focus);
       }
-      #ras-close:focus-visible, #ras-save:focus-visible, .ras-icon-btn:focus-visible {
+      #ras-close:focus-visible, .ras-icon-btn:focus-visible {
         outline: 2px solid #ff4500; outline-offset: 2px;
+      }
+      #ras-panel .ras-avatar, #ras-launch {
+        border-radius: 50% !important; overflow: hidden !important; padding: 0 !important;
+      }
+      #ras-panel .ras-avatar img, #ras-launch img {
+        display: block !important; width: 100% !important; height: 100% !important;
+        max-width: none !important; max-height: none !important;
+        object-fit: cover !important; border-radius: 0 !important; margin: 0 !important;
       }
       .ras-head { display: flex; align-items: center; justify-content: space-between; }
       .ras-title { font-size: 16px; font-weight: 700; color: #ff4500; }
@@ -683,22 +668,18 @@
       .ras-account.ras-anon .ras-avatar { background: var(--ras-anon-avatar); }
       .ras-info { flex: 1; min-width: 0; cursor: pointer; }
       .ras-label { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .ras-meta { color: var(--ras-muted); font-size: 11px; margin-top: 4px; display: flex; align-items: center; gap: 6px; }
+      .ras-meta { color: var(--ras-muted); font-size: 11px; margin-top: 6px; display: flex; align-items: center; gap: 8px; }
       .ras-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 7px; background: #22c55e; }
       .ras-account.is-expired .ras-dot { background: #ef4444; }
-      .ras-active-tag { color: #ff4500; font-weight: 700; }
+      .ras-active-tag {
+        color: #ff4500; font-weight: 700; font-size: 10px;
+        background: var(--ras-active-bg); border-radius: 4px; padding: 2px 6px;
+      }
       .ras-account-btns { display: flex; gap: 6px; }
       .ras-icon-btn { background: none; border: 0; color: var(--ras-muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 5px; }
       .ras-icon-btn:hover { color: #ff4500; }
       .ras-icon-btn:disabled { opacity: .5; cursor: not-allowed; }
-      #ras-save {
-        width: 100%; margin-top: 14px; padding: 10px;
-        background: #ff4500; color: #fff; border: 0; border-radius: 9px;
-        font: 600 13px system-ui, sans-serif; cursor: pointer;
-      }
-      #ras-save:hover { background: #e03d00; }
-      #ras-save:disabled { opacity: .5; cursor: progress; }
-      .ras-note { color: var(--ras-note); font-size: 10px; margin-top: 12px; line-height: 1.5; }
+      .ras-note { color: var(--ras-note); font-size: 10px; margin-top: 14px; line-height: 1.5; }
       .ras-toast {
         position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
         z-index: 2147483647; background: var(--ras-toast-bg); color: var(--ras-text);
@@ -810,7 +791,6 @@
 
   function setBusy(on) {
     if (!ui) return;
-    ui.saveBtn.disabled = on;
     for (const btn of ui.list.querySelectorAll('button')) btn.disabled = on;
   }
 
@@ -853,11 +833,6 @@
     listWrap.appendChild(list);
     panel.appendChild(listWrap);
 
-    const saveBtn = el('button');
-    saveBtn.id = 'ras-save';
-    saveBtn.textContent = 'Save Account';
-    panel.appendChild(saveBtn);
-
     panel.appendChild(el('div', 'ras-note',
       'Sessions are stored locally in your userscript manager, encrypted with a local key.'
     ));
@@ -867,9 +842,8 @@
     launch.addEventListener('click', openPanel);
     close.addEventListener('click', closePanel);
     backdrop.addEventListener('click', closePanel);
-    saveBtn.addEventListener('click', saveAccount);
 
-    ui = { launch, backdrop, panel, status, list, saveBtn };
+    ui = { launch, backdrop, panel, status, list };
     render();
   }
 
@@ -1127,14 +1101,7 @@
       GM_registerMenuCommand('Open Reddit Account Switcher', openPanel);
     }
 
-    const cookies = await verifyAccess();
-    if (readStore(CONFIG.afterLoginKey, false)) {
-      writeStore(CONFIG.afterLoginKey, false);
-      if (hasAuth(cookies)) {
-        ui.panel.hidden = false;
-        toast('Logged in — session saved automatically.');
-      }
-    }
+    await verifyAccess();
     startRefreshLoop();
   }
 
