@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Account Switcher
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.9.0
+// @version      0.10.0
 // @description  Save multiple Reddit sessions and switch between accounts in one click, without logging out and back in.
 // @author       Diegiwg
 // @match        https://*.reddit.com/*
@@ -361,9 +361,10 @@
     return null;
   }
 
+  // #expand-user-drawer-button also exists when logged out; only these prove a login.
   function isLoggedInDom() {
     return !!(domUsername() ||
-      document.querySelector('shreddit-app[user-logged-in="true"], #expand-user-drawer-button, after-login-toast-dispatcher'));
+      document.querySelector('shreddit-app[user-logged-in="true"], after-login-toast-dispatcher'));
   }
 
   async function detectUsername() {
@@ -700,15 +701,21 @@
   }
 
   function httpOnlyHelp() {
-    const handler = (typeof GM_info !== 'undefined' && GM_info?.scriptHandler) || '';
+    const info = typeof GM_info !== 'undefined' ? GM_info : null;
+    const handler = info?.scriptHandler || '';
+    const version = info?.version || '';
     if (/violentmonkey/i.test(handler)) {
       return 'Enable "Allow HTTP-only cookies" in Violentmonkey settings (globally and for this script), then reload.';
     }
     if (/tampermonkey/i.test(handler)) {
+      // Beta build numbers (5.6.x / 5.6.6242) distinguish Beta from stable (5.4.x).
+      if (/^5\.[6-9]\./.test(version)) {
+        return `Tampermonkey BETA ${version} is active, but GM_cookie returned no HttpOnly cookies. ` +
+          'Check Advanced → Security → Allow scripts to access cookies → All, disable the other userscript manager, and reload.';
+      }
       return 'Tampermonkey stable does not expose HttpOnly cookies via GM_cookie, even with ' +
         '"Allow scripts to access cookies: All". Install Tampermonkey BETA ' +
-        '(gcalenpjmijncebpfijmoaglllgpjagf), keep that setting on All, and reload. ' +
-        'If already on BETA, recheck the setting and disable any duplicate userscript manager.';
+        '(gcalenpjmijncebpfijmoaglllgpjagf), keep that setting on All, and reload.';
     }
     return 'This manager must expose HttpOnly cookies through GM_cookie (Tampermonkey BETA or Violentmonkey with "Allow HTTP-only cookies"), then reload.';
   }
