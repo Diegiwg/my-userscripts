@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Account Switcher
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.7.0
+// @version      0.9.0
 // @description  Save multiple Reddit sessions and switch between accounts in one click, without logging out and back in.
 // @author       Diegiwg
 // @match        https://*.reddit.com/*
@@ -27,6 +27,7 @@
     vaultKey: 'ras-vault-key',
     activeKey: 'ras-active',
     afterLoginKey: 'ras-after-login',
+    skipCaptureKey: 'ras-skip-capture',
     channelName: 'ras-switch',
     loginUrl: 'https://www.reddit.com/login/',
     // Let the "Switched..." toast render before the page reloads.
@@ -47,10 +48,10 @@
       'https://oauth.reddit.com/',
       'https://gateway.reddit.com/',
     ],
-    // All auth-related cookies are snapshotted; only these two prove a real login
-    // (token/d2_token are also set on logged-out pages as guest tokens).
+    // All auth-related cookies are snapshotted; only reddit_session proves a real
+    // login (token_v2/token/d2_token can also be issued to logged-out visitors).
     authCookies: ['reddit_session', 'token_v2', 'token', 'd2_token'],
-    sessionCookies: ['reddit_session', 'token_v2'],
+    sessionCookies: ['reddit_session'],
   };
 
   // ------------------------------------------------------------------
@@ -130,11 +131,18 @@
 
   async function loadProfileCookies() {
     const valid = [];
+    let dropped = 0;
     for (const p of profiles) {
       try {
         const cookies = await decryptCookies(p.encCookies);
-        // Drop snapshots captured while logged out (no session/bearer cookie).
-        if (!hasAuth(cookies)) continue;
+        // Drop logged-out snapshots: no reddit_session, or auto-named with no
+        // detected username while the current page is logged out.
+        const junk = !hasAuth(cookies) ||
+          (p.username == null && /^Account \d+$/.test(p.label) && !isLoggedInDom());
+        if (junk) {
+          dropped++;
+          continue;
+        }
         valid.push(p);
         cookieCache.set(p.id, cookies);
       } catch (e) {
@@ -143,10 +151,11 @@
         cookieCache.set(p.id, []);
       }
     }
-    if (valid.length !== profiles.length) {
+    if (dropped) {
       profiles = valid;
       saveProfiles();
     }
+    return dropped;
   }
 
   function profileCookies(profile) {
@@ -446,7 +455,7 @@
     setBusy(true);
     try {
       const cookies = await listRedditCookies();
-      if (!hasAuth(cookies)) {
+      if (!hasAuth(cookies) || !isLoggedInDom()) {
         writeStore(CONFIG.afterLoginKey, true);
         location.href = CONFIG.loginUrl;
         return;
@@ -548,6 +557,8 @@
       if (hasAuth(await listRedditCookies())) {
         throw new Error('Could not clear the active session. Enable HttpOnly cookie access in your userscript manager.');
       }
+      // Prevent the logout reload from auto-capturing guest cookies as an account.
+      writeStore(CONFIG.skipCaptureKey, true);
       setActiveId(null);
       channel?.postMessage({ type: 'switched', profileId: null });
       toast('Signed out — reloading...', 'ok');
@@ -582,23 +593,35 @@
     style.id = 'ras-style';
     style.textContent = `
       #ras-launch {
-        position: fixed; right: 16px; bottom: 16px; z-index: 2147483647;
+        position: fixed; right: 16px; bottom: 16px; z-index: 2147483645;
         width: 44px; height: 44px; border-radius: 50%;
         border: 1px solid #ff4500; background: #161617; color: #ff4500;
         font: 700 14px system-ui, sans-serif; cursor: pointer;
         box-shadow: 0 4px 18px rgba(0,0,0,.6);
       }
       #ras-launch:hover { background: #ff4500; color: #fff; }
+      #ras-backdrop {
+        position: fixed; inset: 0; z-index: 2147483646;
+        background: rgba(0,0,0,.45);
+      }
+      #ras-backdrop[hidden] { display: none; }
       #ras-panel {
         position: fixed; right: 16px; bottom: 70px; z-index: 2147483647;
         width: 300px; max-width: calc(100vw - 32px);
-        max-height: calc(100vh - 96px); overflow-y: auto;
+        height: 420px; max-height: calc(100vh - 96px);
+        display: flex; flex-direction: column;
         background: #1b1b1d; color: #eee;
         border: 1px solid #333; border-radius: 12px;
         box-shadow: 0 12px 40px rgba(0,0,0,.7);
         font: 13px system-ui, sans-serif; padding: 14px;
       }
       #ras-panel[hidden] { display: none; }
+      #ras-panel:focus { outline: none; }
+      .ras-head, .ras-status, .ras-section, #ras-save, .ras-note { flex: 0 0 auto; }
+      #ras-list-wrap { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 2px; }
+      .ras-account:focus-visible, #ras-close:focus-visible, #ras-save:focus-visible, .ras-icon-btn:focus-visible {
+        outline: 2px solid #ff4500; outline-offset: 2px;
+      }
       .ras-head { display: flex; align-items: center; justify-content: space-between; }
       .ras-title { font-size: 15px; font-weight: 700; color: #ff4500; }
       .ras-close { background: none; border: 0; color: #aaa; font-size: 20px; cursor: pointer; line-height: 1; }
@@ -749,6 +772,10 @@
   }
 
   function buildUI() {
+    const backdrop = el('div');
+    backdrop.id = 'ras-backdrop';
+    backdrop.hidden = true;
+
     const launch = el('button');
     launch.id = 'ras-launch';
     launch.title = 'Reddit Account Switcher (Alt+A)';
@@ -756,6 +783,7 @@
 
     const panel = el('div');
     panel.id = 'ras-panel';
+    panel.tabIndex = -1;
     panel.hidden = true;
 
     const head = el('div', 'ras-head');
@@ -769,8 +797,11 @@
     panel.appendChild(status);
     panel.appendChild(el('div', 'ras-section', 'Saved accounts'));
 
+    const listWrap = el('div');
+    listWrap.id = 'ras-list-wrap';
     const list = el('div');
-    panel.appendChild(list);
+    listWrap.appendChild(list);
+    panel.appendChild(listWrap);
 
     const saveBtn = el('button');
     saveBtn.id = 'ras-save';
@@ -781,13 +812,14 @@
       'Sessions are stored locally in your userscript manager, encrypted with a local key.'
     ));
 
-    document.body.append(launch, panel);
+    document.body.append(backdrop, launch, panel);
 
-    launch.addEventListener('click', togglePanel);
-    close.addEventListener('click', () => { panel.hidden = true; });
+    launch.addEventListener('click', openPanel);
+    close.addEventListener('click', closePanel);
+    backdrop.addEventListener('click', closePanel);
     saveBtn.addEventListener('click', saveAccount);
 
-    ui = { launch, panel, status, list, saveBtn };
+    ui = { launch, backdrop, panel, status, list, saveBtn };
     render();
   }
 
@@ -804,6 +836,8 @@
     for (const profile of profiles) {
       const cookies = profileCookies(profile);
       const row = el('div', `ras-account${profile.id === activeId ? ' is-active' : ''}`);
+      row.tabIndex = 0;
+      row.setAttribute('role', 'button');
       const avatar = el('div', 'ras-avatar', (profile.label || '?')[0].toUpperCase());
       const info = el('div', 'ras-info');
       const parts = [];
@@ -844,6 +878,8 @@
     }
 
     const anon = el('div', `ras-account ras-anon${!activeId ? ' is-active' : ''}`);
+    anon.tabIndex = 0;
+    anon.setAttribute('role', 'button');
     const anonInfo = el('div', 'ras-info');
     anonInfo.append(
       el('div', 'ras-label', 'Anonymous'),
@@ -855,29 +891,95 @@
     ui.list.appendChild(anon);
   }
 
-  function togglePanel() {
-    if (!ui) return;
-    ui.panel.hidden = !ui.panel.hidden;
-    if (!ui.panel.hidden) {
-      detectUsername().then(name => {
-        currentUsername = name;
-        render();
-      });
-    }
+  let previousFocus = null;
+  let inertNodes = [];
+
+  function openPanel() {
+    if (!ui || !ui.panel.hidden) return;
+    previousFocus = document.activeElement;
+    // Make the rest of the page unreachable by keyboard and pointer while open.
+    inertNodes = [...document.body.children].filter(n =>
+      n !== ui.backdrop && n !== ui.panel && n.id !== 'ras-banner' && !n.classList?.contains('ras-toast')
+    );
+    for (const n of inertNodes) n.inert = true;
+    ui.backdrop.hidden = false;
+    ui.panel.hidden = false;
+    document.body.style.overflow = 'hidden';
+    ui.panel.focus();
+    detectUsername().then(name => {
+      currentUsername = name;
+      render();
+    });
+  }
+
+  function closePanel() {
+    if (!ui || ui.panel.hidden) return;
+    ui.panel.hidden = true;
+    ui.backdrop.hidden = true;
+    for (const n of inertNodes) n.inert = false;
+    inertNodes = [];
+    document.body.style.overflow = '';
+    if (previousFocus?.isConnected) previousFocus.focus();
+    previousFocus = null;
   }
 
   function bindShortcuts() {
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && ui && !ui.panel.hidden) {
-        ui.panel.hidden = true;
+    // Capture phase so no key reaches Reddit while the panel is open.
+    window.addEventListener('keydown', (e) => {
+      if (!ui) return;
+      if (ui.panel.hidden) {
+        if (!e.altKey || e.ctrlKey || e.metaKey || e.key.toLowerCase() !== 'a') return;
+        const t = e.target;
+        if (t?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName || '')) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        openPanel();
         return;
       }
-      if (!e.altKey || e.ctrlKey || e.metaKey || e.key.toLowerCase() !== 'a') return;
-      const t = e.target;
-      if (t?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName || '')) return;
-      e.preventDefault();
-      togglePanel();
-    });
+
+      e.stopImmediatePropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closePanel();
+        return;
+      }
+
+      const focusables = [...ui.panel.querySelectorAll('button, [tabindex="0"]')]
+        .filter(n => !n.disabled && n.offsetParent !== null);
+      const rows = [...ui.list.querySelectorAll('.ras-account')];
+
+      if (e.key === 'Tab' && focusables.length) {
+        e.preventDefault();
+        const idx = focusables.indexOf(document.activeElement);
+        const next = e.shiftKey
+          ? (idx <= 0 ? focusables.length - 1 : idx - 1)
+          : (idx === -1 || idx === focusables.length - 1 ? 0 : idx + 1);
+        focusables[next].focus();
+        return;
+      }
+
+      if (['ArrowDown', 'ArrowUp', 'j', 'k'].includes(e.key) && rows.length) {
+        e.preventDefault();
+        const cur = rows.findIndex(r => r === document.activeElement || r.contains(document.activeElement));
+        const dir = (e.key === 'ArrowDown' || e.key === 'j') ? 1 : -1;
+        const next = cur === -1 ? (dir > 0 ? 0 : rows.length - 1) : (cur + dir + rows.length) % rows.length;
+        rows[next].focus();
+        rows[next].scrollIntoView({ block: 'nearest' });
+        return;
+      }
+
+      const row = rows.find(r => r === document.activeElement || r.contains(document.activeElement));
+      if (!row) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        row.querySelector('.ras-info')?.click();
+      } else if (!row.classList.contains('ras-anon') &&
+        (e.key.toLowerCase() === 'r' || e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault();
+        const btns = row.querySelectorAll('.ras-icon-btn');
+        (e.key.toLowerCase() === 'r' ? btns[0] : btns[1])?.click();
+      }
+    }, true);
   }
 
   // ------------------------------------------------------------------
@@ -892,7 +994,10 @@
         );
         return;
       }
-      await loadProfileCookies();
+      const dropped = await loadProfileCookies();
+      const skipCapture = readStore(CONFIG.skipCaptureKey, false);
+      if (skipCapture) writeStore(CONFIG.skipCaptureKey, false);
+      if (dropped) toast(`Removed ${dropped} invalid session(s).`, 'err');
       currentUsername = null;
       const cookies = await listRedditCookies();
       if (!hasAuth(cookies) && isLoggedInDom()) {
@@ -904,8 +1009,10 @@
         hideBanner();
       }
       activeId = resolveActive(cookies);
-      if (!activeId && hasAuth(cookies)) {
+      if (!activeId && !skipCapture && hasAuth(cookies) && isLoggedInDom()) {
         // Capture any signed-in session on page load, without a manual click.
+        // Both the session cookie and a logged-in DOM are required: Reddit sets
+        // guest tokens on logged-out pages.
         const { profile, refreshed, username } = await upsertSession(cookies);
         activeId = profile.id;
         currentUsername = username;
@@ -953,7 +1060,7 @@
     bindShortcuts();
 
     if (typeof GM_registerMenuCommand === 'function') {
-      GM_registerMenuCommand('Open Reddit Account Switcher', togglePanel);
+      GM_registerMenuCommand('Open Reddit Account Switcher', openPanel);
     }
 
     const cookies = await verifyAccess();
