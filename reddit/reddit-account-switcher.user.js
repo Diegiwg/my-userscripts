@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Reddit Account Switcher
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      1.2.0
-// @description  Save multiple Reddit sessions and switch between accounts in one click, without logging out and back in.
+// @version      1.2.1
+// @description  Save multiple Reddit sessions and switch accounts in one click, without logging out. Requires Tampermonkey BETA or Violentmonkey with HttpOnly cookie access.
 // @author       Diegiwg
 // @match        https://*.reddit.com/*
 // @match        https://reddit.com/*
@@ -19,6 +19,8 @@
 // @noframes
 // ==/UserScript==
 
+// All data stays local in the userscript manager (AES-GCM encrypted cookies).
+// No external requests, analytics, or credential collection.
 (() => {
   'use strict';
 
