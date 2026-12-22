@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Account Switcher
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.6.0
+// @version      0.7.0
 // @description  Save multiple Reddit sessions and switch between accounts in one click, without logging out and back in.
 // @author       Diegiwg
 // @match        https://*.reddit.com/*
@@ -47,8 +47,10 @@
       'https://oauth.reddit.com/',
       'https://gateway.reddit.com/',
     ],
-    // Reddit's session and bearer tokens (per reddit.com cookie policy + observed sessions).
+    // All auth-related cookies are snapshotted; only these two prove a real login
+    // (token/d2_token are also set on logged-out pages as guest tokens).
     authCookies: ['reddit_session', 'token_v2', 'token', 'd2_token'],
+    sessionCookies: ['reddit_session', 'token_v2'],
   };
 
   // ------------------------------------------------------------------
@@ -127,13 +129,23 @@
   }
 
   async function loadProfileCookies() {
+    const valid = [];
     for (const p of profiles) {
       try {
-        cookieCache.set(p.id, await decryptCookies(p.encCookies));
+        const cookies = await decryptCookies(p.encCookies);
+        // Drop snapshots captured while logged out (no session/bearer cookie).
+        if (!hasAuth(cookies)) continue;
+        valid.push(p);
+        cookieCache.set(p.id, cookies);
       } catch (e) {
         console.warn('[RAS] Could not decrypt profile', p.label, e);
+        valid.push(p);
         cookieCache.set(p.id, []);
       }
+    }
+    if (valid.length !== profiles.length) {
+      profiles = valid;
+      saveProfiles();
     }
   }
 
@@ -280,7 +292,7 @@
   }
 
   function hasAuth(cookies) {
-    return cookies.some(isAuthCookie);
+    return cookies.some(c => CONFIG.sessionCookies.includes(c.name) && c.value);
   }
 
   function sessionSignature(cookies) {
@@ -428,7 +440,7 @@
     return { profile, refreshed: false, username };
   }
 
-  async function connectNewAccount() {
+  async function saveAccount() {
     if (busy) return;
     busy = true;
     setBusy(true);
@@ -442,10 +454,10 @@
       const { profile, refreshed, username } = await upsertSession(cookies);
       setActiveId(profile.id);
       currentUsername = username || profile.username || null;
-      toast(refreshed ? `Already connected as ${profile.label} — session refreshed.` : `Connected ${profile.label}`, 'ok');
+      toast(refreshed ? `Already saved as ${profile.label} — session refreshed.` : `Saved ${profile.label}`, 'ok');
       render();
     } catch (e) {
-      toast(`Could not connect: ${e.message}`, 'err');
+      toast(`Could not save: ${e.message}`, 'err');
       showErrorBanner(e);
     } finally {
       busy = false;
@@ -493,7 +505,7 @@
 
       await clearRedditCookies();
       // Abort instead of restoring into a mixed cookie jar if deletion was blocked.
-      if ((await listRedditCookies()).some(isAuthCookie)) {
+      if (hasAuth(await listRedditCookies())) {
         throw new Error('Could not clear the active session. Enable HttpOnly cookie access in your userscript manager.');
       }
 
@@ -533,7 +545,7 @@
     setBusy(true);
     try {
       await clearRedditCookies();
-      if ((await listRedditCookies()).some(isAuthCookie)) {
+      if (hasAuth(await listRedditCookies())) {
         throw new Error('Could not clear the active session. Enable HttpOnly cookie access in your userscript manager.');
       }
       setActiveId(null);
@@ -612,13 +624,13 @@
       .ras-icon-btn { background: none; border: 0; color: #999; cursor: pointer; font-size: 14px; line-height: 1; padding: 4px; }
       .ras-icon-btn:hover { color: #ff4500; }
       .ras-icon-btn:disabled { opacity: .5; cursor: not-allowed; }
-      #ras-connect {
+      #ras-save {
         width: 100%; margin-top: 10px; padding: 8px;
         background: #ff4500; color: #fff; border: 0; border-radius: 8px;
         font: 600 12px system-ui, sans-serif; cursor: pointer;
       }
-      #ras-connect:hover { background: #e03d00; }
-      #ras-connect:disabled { opacity: .5; cursor: progress; }
+      #ras-save:hover { background: #e03d00; }
+      #ras-save:disabled { opacity: .5; cursor: progress; }
       .ras-note { color: #888; font-size: 10px; margin-top: 10px; line-height: 1.4; }
       .ras-toast {
         position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
@@ -725,7 +737,7 @@
 
   function setBusy(on) {
     if (!ui) return;
-    ui.connectBtn.disabled = on;
+    ui.saveBtn.disabled = on;
     for (const btn of ui.list.querySelectorAll('button')) btn.disabled = on;
   }
 
@@ -760,10 +772,10 @@
     const list = el('div');
     panel.appendChild(list);
 
-    const connectBtn = el('button');
-    connectBtn.id = 'ras-connect';
-    connectBtn.textContent = 'Connect new Account';
-    panel.appendChild(connectBtn);
+    const saveBtn = el('button');
+    saveBtn.id = 'ras-save';
+    saveBtn.textContent = 'Save Account';
+    panel.appendChild(saveBtn);
 
     panel.appendChild(el('div', 'ras-note',
       'Sessions are stored locally in your userscript manager, encrypted with a local key.'
@@ -773,9 +785,9 @@
 
     launch.addEventListener('click', togglePanel);
     close.addEventListener('click', () => { panel.hidden = true; });
-    connectBtn.addEventListener('click', connectNewAccount);
+    saveBtn.addEventListener('click', saveAccount);
 
-    ui = { launch, panel, status, list, connectBtn };
+    ui = { launch, panel, status, list, saveBtn };
     render();
   }
 
@@ -907,8 +919,8 @@
       const days = active ? expiryDays(profileCookies(active)) : null;
       if (days != null && days <= EXPIRY_WARNING_DAYS) {
         toast(days <= 0
-          ? `${active.label}'s session expired — reconnect to keep using it.`
-          : `${active.label}'s session expires in ${days}d — reconnect soon.`, 'err');
+          ? `${active.label}'s session expired — log in again to renew it.`
+          : `${active.label}'s session expires in ${days}d — log in again soon.`, 'err');
       }
       return cookies;
     } catch (e) {

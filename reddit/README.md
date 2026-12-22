@@ -5,7 +5,7 @@ A userscript inspired by [Reddit Multiple Accounts](https://addons.mozilla.org/e
 ## Features
 
 - **Auto-capture** — any signed-in session found on a Reddit page load is saved automatically (with the detected username as label). No manual save click is needed when you log in to a new account.
-- **Connect new Account** — saves the current session on demand; if you are logged out, it takes you to `/login/` and reopens the panel after you sign in (where the session is then auto-captured).
+- **Save Account** — saves the current session on demand; if you are logged out, it takes you to `/login/` and reopens the panel after you sign in (where the session is then auto-captured).
 - **One-click switching** — clicking a saved account swaps the Reddit cookies and reloads the page (and other open Reddit tabs on the same origin). The outgoing session is saved automatically so you can switch back instantly.
 - **Automatic cookie refresh** — the active profile's cookies are refreshed on every page load, on tab visibility, and every 5 minutes while a Reddit tab is open, so short-lived tokens stay current.
 - **Anonymous** — one click to sign out (clear Reddit cookies) and reload, while keeping all saved accounts.
@@ -47,7 +47,8 @@ The script header has `@updateURL` and `@downloadURL` pointing to the raw file a
 - Storage uses `GM_getValue`/`GM_setValue` (the manager's own key-value DB) with a per-browser AES-GCM key generated on first run and stored under `ras-vault-key`. The decrypted cookie list is cached in memory for the current page load only. The encryption keeps tokens out of plain sight in backups and the manager's storage viewer, but the key lives in the same local storage — anyone with full access to your browser profile can still use the sessions.
 - The username is detected from the DOM (`shreddit-app[logged-in-username]`, `after-login-toast-dispatcher[username]`, embedded `__r` state, header links), falling back to `/user/me/`.
 - `BroadcastChannel` propagates switches to other open Reddit tabs on the same origin.
-- Sessions are tied to cookies only: changing your Reddit password, revoking sessions, or logging out on another device will invalidate a saved profile. Use **Connect new Account** again to refresh it.
+- Sessions are tied to cookies only: changing your Reddit password, revoking sessions, or logging out on another device will invalidate a saved profile. Use **Save Account** again to refresh it.
+- A logged-in session requires `reddit_session` or `token_v2` — Reddit also sets `token`/`d2_token` on logged-out pages as guest tokens, so those alone are never captured as an account (and invalid snapshots are dropped on load).
 
 ## Session lifetime and renewal
 
