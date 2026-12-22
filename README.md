@@ -28,3 +28,4 @@ You can also import the local file from the Tampermonkey dashboard (`Utilities -
 ## Scripts
 
 - [`redgifs/redgifs-plus.user.js`](redgifs/README.md) — arrow-key post navigation with infinite feed, centered selection and For You/Trending support, plus video autoplay/loop. Features are toggled from an in-page control panel.
+- [`reddit/reddit-account-switcher.user.js`](reddit/README.md) — save and switch between multiple Reddit accounts in one click, with an Anonymous (sign out) option and encrypted local session storage.

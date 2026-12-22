@@ -1,0 +1,905 @@
+// ==UserScript==
+// @name         Reddit Account Switcher
+// @namespace    https://github.com/Diegiwg/my-userscripts
+// @version      0.3.0
+// @description  Save multiple Reddit sessions and switch between accounts in one click, without logging out and back in.
+// @author       Diegiwg
+// @match        https://*.reddit.com/*
+// @match        https://reddit.com/*
+// @icon         https://www.redditstatic.com/shreddit/assets/favicon/64x64.png
+// @license      MIT
+// @updateURL    https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/reddit/reddit-account-switcher.user.js
+// @downloadURL  https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/reddit/reddit-account-switcher.user.js
+// @grant        GM_cookie
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_registerMenuCommand
+// @run-at       document-idle
+// @noframes
+// ==/UserScript==
+
+(() => {
+  'use strict';
+
+  const CONFIG = {
+    profilesKey: 'ras-profiles',
+    vaultKey: 'ras-vault-key',
+    activeKey: 'ras-active',
+    afterLoginKey: 'ras-after-login',
+    channelName: 'ras-switch',
+    loginUrl: 'https://www.reddit.com/login/',
+    // Let the "Switched..." toast render before the page reloads.
+    reloadDelayMs: 350,
+    toastMs: 3200,
+    // GM_cookie.list is per-URL; enumerate hosts so host-only and subdomain cookies are all captured.
+    cookieUrls: [
+      'https://www.reddit.com/',
+      'https://reddit.com/',
+      'https://old.reddit.com/',
+      'https://new.reddit.com/',
+      'https://sh.reddit.com/',
+      'https://np.reddit.com/',
+      'https://mod.reddit.com/',
+      'https://ads.reddit.com/',
+      'https://oauth.reddit.com/',
+      'https://gateway.reddit.com/',
+    ],
+    // Reddit's session and bearer tokens (per reddit.com cookie policy + observed sessions).
+    authCookies: ['reddit_session', 'token_v2', 'token', 'd2_token'],
+  };
+
+  // ------------------------------------------------------------------
+  // Manager storage (GM_* key-value DB) + local AES-GCM vault
+  // ------------------------------------------------------------------
+  function readStore(key, fallback) {
+    try {
+      const raw = GM_getValue(key);
+      return raw == null ? fallback : JSON.parse(raw);
+    } catch (e) {
+      console.warn('[RAS] Could not read', key, e);
+      return fallback;
+    }
+  }
+
+  function writeStore(key, value) {
+    GM_setValue(key, JSON.stringify(value));
+  }
+
+  function toB64(bytes) {
+    let bin = '';
+    for (const b of bytes) bin += String.fromCharCode(b);
+    return btoa(bin);
+  }
+
+  function fromB64(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  let vaultKeyPromise = null;
+
+  function getVaultKey() {
+    if (vaultKeyPromise) return vaultKeyPromise;
+    vaultKeyPromise = (async () => {
+      let raw = readStore(CONFIG.vaultKey, null);
+      if (typeof raw !== 'string' || !raw) {
+        raw = toB64(crypto.getRandomValues(new Uint8Array(32)));
+        writeStore(CONFIG.vaultKey, raw);
+      }
+      return crypto.subtle.importKey('raw', fromB64(raw), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+    })();
+    return vaultKeyPromise;
+  }
+
+  // Cookies are encrypted at rest so the manager's storage viewer does not
+  // show plain session tokens. The key lives in the same local storage, so
+  // this protects against casual inspection/backups, not full browser access.
+  async function encryptCookies(cookies) {
+    const key = await getVaultKey();
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const data = new TextEncoder().encode(JSON.stringify(cookies));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data);
+    return { iv: toB64(iv), ct: toB64(new Uint8Array(ct)) };
+  }
+
+  async function decryptCookies(enc) {
+    if (!enc) return [];
+    const key = await getVaultKey();
+    const data = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: fromB64(enc.iv) }, key, fromB64(enc.ct)
+    );
+    return JSON.parse(new TextDecoder().decode(data));
+  }
+
+  const storedProfiles = readStore(CONFIG.profilesKey, []);
+  let profiles = Array.isArray(storedProfiles) ? storedProfiles : [];
+  let activeId = readStore(CONFIG.activeKey, null);
+  let busy = false;
+  const cookieCache = new Map(); // profile.id -> decrypted cookies
+
+  function saveProfiles() {
+    writeStore(CONFIG.profilesKey, profiles);
+  }
+
+  async function loadProfileCookies() {
+    for (const p of profiles) {
+      try {
+        cookieCache.set(p.id, await decryptCookies(p.encCookies));
+      } catch (e) {
+        console.warn('[RAS] Could not decrypt profile', p.label, e);
+        cookieCache.set(p.id, []);
+      }
+    }
+  }
+
+  function profileCookies(profile) {
+    return cookieCache.get(profile.id) || [];
+  }
+
+  async function setProfileCookies(profile, cookies) {
+    profile.encCookies = await encryptCookies(cookies);
+    profile.savedAt = Date.now();
+    cookieCache.set(profile.id, cookies);
+  }
+
+  // ------------------------------------------------------------------
+  // GM_cookie wrappers (callback API on TM/VM, promise API where available)
+  // ------------------------------------------------------------------
+  function cookieApi(method, details) {
+    if (typeof GM_cookie !== 'undefined' && GM_cookie && typeof GM_cookie[method] === 'function') {
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const done = (result, error) => {
+          if (settled) return;
+          settled = true;
+          if (error) reject(new Error(typeof error === 'string' ? error : JSON.stringify(error)));
+          else resolve(result);
+        };
+        try {
+          GM_cookie[method](details, done);
+        } catch (e) {
+          done(null, e);
+        }
+      });
+    }
+    if (typeof GM !== 'undefined' && GM.cookie && typeof GM.cookie[method] === 'function') {
+      return Promise.resolve(GM.cookie[method](details));
+    }
+    return Promise.reject(new Error(
+      'GM_cookie is not available. Install Tampermonkey or Violentmonkey and enable cookie access.'
+    ));
+  }
+
+  function normalizeCookie(c, sourceHost) {
+    return {
+      name: c.name,
+      value: c.value,
+      // Host-only cookies may omit domain; keep the host we queried so restoring targets the right one.
+      domain: (c.domain || sourceHost || '').replace(/^\./, ''),
+      path: c.path || '/',
+      secure: !!c.secure,
+      httpOnly: !!c.httpOnly,
+      session: !!c.session,
+      expirationDate: typeof c.expirationDate === 'number' ? c.expirationDate : undefined,
+    };
+  }
+
+  function isRedditCookie(c) {
+    return /(^|\.)reddit\.com$/i.test(c.domain);
+  }
+
+  function cookieKey(c) {
+    return `${c.name}|${c.domain || ''}|${c.path || '/'}`;
+  }
+
+  function cookieUrl(c) {
+    return `https://${c.domain || 'www.reddit.com'}${c.path || '/'}`;
+  }
+
+  async function listRedditCookies() {
+    const found = new Map();
+    const add = (list, sourceHost) => {
+      for (const raw of list || []) {
+        const c = normalizeCookie(raw, sourceHost);
+        if (!c.name || !isRedditCookie(c)) continue;
+        if (!found.has(cookieKey(c))) found.set(cookieKey(c), c);
+      }
+    };
+
+    let firstError = null;
+    for (const url of CONFIG.cookieUrls) {
+      try {
+        add(await cookieApi('list', { url }), new URL(url).hostname);
+      } catch (e) {
+        if (!firstError) firstError = e;
+      }
+    }
+    // Domain query catches subdomains outside cookieUrls.
+    try {
+      add(await cookieApi('list', { domain: 'reddit.com' }), 'reddit.com');
+    } catch (_) { /* optional on managers without domain filtering */ }
+
+    if (found.size === 0 && firstError) throw firstError;
+    return [...found.values()];
+  }
+
+  function buildSetDetails(c) {
+    const details = {
+      url: cookieUrl(c),
+      name: c.name,
+      value: c.value,
+      path: c.path || '/',
+      secure: !!c.secure,
+      httpOnly: !!c.httpOnly,
+    };
+    if (c.domain) details.domain = c.domain;
+    if (!c.session && typeof c.expirationDate === 'number' && c.expirationDate * 1000 > Date.now()) {
+      details.expirationDate = c.expirationDate;
+    }
+    return details;
+  }
+
+  async function applyCookies(cookies) {
+    let failed = 0;
+    for (const c of cookies) {
+      if (!c.session && typeof c.expirationDate === 'number' && c.expirationDate * 1000 <= Date.now()) {
+        continue;
+      }
+      try {
+        await cookieApi('set', buildSetDetails(c));
+      } catch (e) {
+        // Some managers reject httpOnly on set; fall back to a JS-readable cookie so switching still works.
+        try {
+          await cookieApi('set', { url: cookieUrl(c), name: c.name, value: c.value });
+        } catch (e2) {
+          console.warn('[RAS] Could not restore cookie', c.name, e, e2);
+          failed++;
+        }
+      }
+    }
+    return failed;
+  }
+
+  async function clearRedditCookies() {
+    for (const c of await listRedditCookies()) {
+      try {
+        await cookieApi('delete', { url: cookieUrl(c), name: c.name });
+      } catch (e) {
+        console.warn('[RAS] Could not delete cookie', c.name, e);
+      }
+    }
+  }
+
+  function isAuthCookie(c) {
+    return CONFIG.authCookies.includes(c.name);
+  }
+
+  function hasAuth(cookies) {
+    return cookies.some(isAuthCookie);
+  }
+
+  function sessionSignature(cookies) {
+    return cookies.filter(isAuthCookie).map(c => `${c.name}=${c.value}`).sort().join(';');
+  }
+
+  function findBySession(cookies) {
+    const sig = sessionSignature(cookies);
+    let match = profiles.find(p => sessionSignature(profileCookies(p)) === sig);
+    if (match) return match;
+    const sess = cookies.find(c => c.name === 'reddit_session')?.value;
+    if (sess) {
+      match = profiles.find(p => profileCookies(p).find(c => c.name === 'reddit_session')?.value === sess);
+    }
+    return match || null;
+  }
+
+  // ------------------------------------------------------------------
+  // Current username detection
+  // ------------------------------------------------------------------
+  function domUsername() {
+    // Current Reddit (shreddit) exposes the viewer on the root app element.
+    const app = document.querySelector('shreddit-app[logged-in-username]');
+    if (app?.getAttribute('logged-in-username')) return app.getAttribute('logged-in-username');
+
+    const toast = document.querySelector('after-login-toast-dispatcher[username]');
+    if (toast?.getAttribute('username')) return toast.getAttribute('username');
+
+    const data = document.getElementById('data');
+    if (data?.textContent?.startsWith('window.__r = ')) {
+      try {
+        const json = JSON.parse(data.textContent.replace('window.__r = ', '').replace(/;$/, ''));
+        if (json?.state?.identity?.actor?.redditUsername) {
+          return json.state.identity.actor.redditUsername;
+        }
+      } catch (_) { /* ignore */ }
+    }
+
+    const customNamed = document.querySelector(
+      'shreddit-personal-menu[username], [data-testid="user-menu"][username]'
+    );
+    if (customNamed?.getAttribute('username')) return customNamed.getAttribute('username');
+
+    for (const selector of [
+      'shreddit-personal-menu', '[data-testid="user-menu"]',
+      'shreddit-header', 'header', '#header',
+    ]) {
+      const link = document.querySelector(selector)?.querySelector('a[href^="/user/"], a[href^="/u/"]');
+      const match = link?.getAttribute('href')?.match(/^\/(?:user|u)\/([^/?#]+)/i);
+      if (match && match[1].toLowerCase() !== 'me') return decodeURIComponent(match[1]);
+    }
+
+    const avatarLink = document.querySelector('img[alt="User Avatar"]')?.closest('a[href*="/user/"]');
+    const avatarMatch = avatarLink?.getAttribute('href')?.match(/\/(?:user|u)\/([^/?#]+)/i);
+    if (avatarMatch && avatarMatch[1].toLowerCase() !== 'me') return decodeURIComponent(avatarMatch[1]);
+
+    return null;
+  }
+
+  function isLoggedInDom() {
+    return !!(domUsername() ||
+      document.querySelector('shreddit-app[user-logged-in="true"], #expand-user-drawer-button, after-login-toast-dispatcher'));
+  }
+
+  async function detectUsername() {
+    const fromDom = domUsername();
+    if (fromDom) return fromDom;
+    try {
+      // /user/me/ 302-redirects to the signed-in profile, even when the DOM hides the name.
+      const res = await fetch('/user/me/', { redirect: 'follow', credentials: 'same-origin' });
+      const m = new URL(res.url).pathname.match(/^\/user\/([^/?#]+)/i);
+      if (m && m[1].toLowerCase() !== 'me') return decodeURIComponent(m[1]);
+    } catch (_) { /* ignore */ }
+    return null;
+  }
+
+  // ------------------------------------------------------------------
+  // Actions
+  // ------------------------------------------------------------------
+  function uid() {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+  }
+
+  function setActiveId(id) {
+    activeId = id;
+    writeStore(CONFIG.activeKey, id);
+  }
+
+  function resolveActive(cookies) {
+    if (!hasAuth(cookies)) return null;
+    const match = findBySession(cookies);
+    if (match) return match.id;
+    const stored = profiles.find(p => p.id === activeId);
+    if (stored && profileCookies(stored).some(c =>
+      isAuthCookie(c) && cookies.some(x => x.name === c.name && x.value === c.value)
+    )) return stored.id;
+    return null;
+  }
+
+  function syncActiveCookies(cookies, id) {
+    const profile = profiles.find(p => p.id === id);
+    if (!profile) return;
+    if (sessionSignature(profileCookies(profile)) !== sessionSignature(cookies)) {
+      setProfileCookies(profile, cookies);
+      saveProfiles();
+    }
+  }
+
+  function expiryDays(cookies) {
+    const sess = cookies.find(c => c.name === 'reddit_session' && c.expirationDate);
+    return sess ? Math.ceil((sess.expirationDate * 1000 - Date.now()) / 86400000) : null;
+  }
+
+  // ~2 weeks gives enough time to log in again before the ~180-day session dies.
+  const EXPIRY_WARNING_DAYS = 14;
+
+  function formatExpiry(cookies) {
+    const days = expiryDays(cookies);
+    if (days == null) return null;
+    if (days <= 0) return 'Session expired ⚠';
+    return `Expires in ${days}d${days <= EXPIRY_WARNING_DAYS ? ' ⚠' : ''}`;
+  }
+
+  async function connectNewAccount() {
+    if (busy) return;
+    busy = true;
+    setBusy(true);
+    try {
+      const cookies = await listRedditCookies();
+      if (!hasAuth(cookies)) {
+        writeStore(CONFIG.afterLoginKey, true);
+        location.href = CONFIG.loginUrl;
+        return;
+      }
+
+      const username = await detectUsername();
+      // A re-login issues a new reddit_session, so match by username too to
+      // renew an expiring profile instead of creating a duplicate.
+      let existing = findBySession(cookies) ||
+        (username && profiles.find(p => p.username && p.username.toLowerCase() === username.toLowerCase()));
+      if (existing) {
+        await setProfileCookies(existing, cookies);
+        existing.username = username || existing.username;
+        saveProfiles();
+        setActiveId(existing.id);
+        currentUsername = username || existing.username || null;
+        toast(`Already connected as ${existing.label} — session refreshed.`, 'ok');
+        render();
+        return;
+      }
+
+      const profile = {
+        id: uid(),
+        label: username || `Account ${profiles.length + 1}`,
+        username,
+        savedAt: Date.now(),
+      };
+      await setProfileCookies(profile, cookies);
+      profiles.push(profile);
+      saveProfiles();
+      setActiveId(profile.id);
+      currentUsername = username;
+      toast(`Connected ${profile.label}`, 'ok');
+      render();
+    } catch (e) {
+      toast(`Could not connect: ${e.message}`, 'err');
+      showErrorBanner(e);
+    } finally {
+      busy = false;
+      setBusy(false);
+    }
+  }
+
+  async function switchToProfile(id) {
+    if (busy) return;
+    const target = profiles.find(p => p.id === id);
+    if (!target) {
+      toast('Saved account not found.', 'err');
+      return;
+    }
+    const targetCookies = profileCookies(target);
+    if (!hasAuth(targetCookies)) {
+      toast('This saved session has no authentication cookies.', 'err');
+      return;
+    }
+
+    busy = true;
+    setBusy(true);
+    try {
+      // Keep the outgoing session available so switching back is instant.
+      // reddit_session is the stable identifier; token_v2 alone rotates too often to match a profile.
+      const current = await listRedditCookies();
+      if (hasAuth(current) && current.some(c => c.name === 'reddit_session')) {
+        const existing = findBySession(current);
+        if (existing) {
+          await setProfileCookies(existing, current);
+          existing.username = existing.username || await detectUsername();
+        } else {
+          const username = await detectUsername();
+          const fresh = {
+            id: uid(),
+            label: username || `Account ${profiles.length + 1}`,
+            username,
+            savedAt: Date.now(),
+          };
+          await setProfileCookies(fresh, current);
+          profiles.push(fresh);
+        }
+        saveProfiles();
+      }
+
+      await clearRedditCookies();
+      // Abort instead of restoring into a mixed cookie jar if deletion was blocked.
+      if ((await listRedditCookies()).some(isAuthCookie)) {
+        throw new Error('Could not clear the active session. Enable HttpOnly cookie access in your userscript manager.');
+      }
+
+      const failed = await applyCookies(targetCookies);
+      if (failed) {
+        throw new Error(`${failed} cookie(s) could not be restored. Check manager cookie permissions.`);
+      }
+
+      setActiveId(target.id);
+      channel?.postMessage({ type: 'switched', profileId: target.id });
+      toast(`Switched to ${target.label} — reloading...`, 'ok');
+      setTimeout(() => location.reload(), CONFIG.reloadDelayMs);
+    } catch (e) {
+      console.error('[RAS] Switch failed', e);
+      toast(`Switch failed: ${e.message}`, 'err');
+      showErrorBanner(e);
+      setBusy(false);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function goAnonymous() {
+    if (busy) return;
+    try {
+      if (!hasAuth(await listRedditCookies())) {
+        toast('Already anonymous.');
+        return;
+      }
+    } catch (e) {
+      toast(`Could not read cookies: ${e.message}`, 'err');
+      showErrorBanner(e);
+      return;
+    }
+
+    busy = true;
+    setBusy(true);
+    try {
+      await clearRedditCookies();
+      if ((await listRedditCookies()).some(isAuthCookie)) {
+        throw new Error('Could not clear the active session. Enable HttpOnly cookie access in your userscript manager.');
+      }
+      setActiveId(null);
+      channel?.postMessage({ type: 'switched', profileId: null });
+      toast('Signed out — reloading...', 'ok');
+      setTimeout(() => location.reload(), CONFIG.reloadDelayMs);
+    } catch (e) {
+      toast(`Could not sign out: ${e.message}`, 'err');
+      showErrorBanner(e);
+      setBusy(false);
+    } finally {
+      busy = false;
+    }
+  }
+
+  // BroadcastChannel notifies other open Reddit tabs on the same origin.
+  const channel = typeof BroadcastChannel !== 'undefined'
+    ? new BroadcastChannel(CONFIG.channelName)
+    : null;
+  if (channel) {
+    channel.addEventListener('message', (e) => {
+      if (e.data?.type === 'switched') location.reload();
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // UI
+  // ------------------------------------------------------------------
+  let ui = null;
+  let currentUsername = null;
+
+  function addStyle() {
+    const style = document.createElement('style');
+    style.id = 'ras-style';
+    style.textContent = `
+      #ras-launch {
+        position: fixed; right: 16px; bottom: 16px; z-index: 2147483647;
+        width: 44px; height: 44px; border-radius: 50%;
+        border: 1px solid #ff4500; background: #161617; color: #ff4500;
+        font: 700 14px system-ui, sans-serif; cursor: pointer;
+        box-shadow: 0 4px 18px rgba(0,0,0,.6);
+      }
+      #ras-launch:hover { background: #ff4500; color: #fff; }
+      #ras-panel {
+        position: fixed; right: 16px; bottom: 70px; z-index: 2147483647;
+        width: 300px; max-width: calc(100vw - 32px);
+        max-height: calc(100vh - 96px); overflow-y: auto;
+        background: #1b1b1d; color: #eee;
+        border: 1px solid #333; border-radius: 12px;
+        box-shadow: 0 12px 40px rgba(0,0,0,.7);
+        font: 13px system-ui, sans-serif; padding: 14px;
+      }
+      #ras-panel[hidden] { display: none; }
+      .ras-head { display: flex; align-items: center; justify-content: space-between; }
+      .ras-title { font-size: 15px; font-weight: 700; color: #ff4500; }
+      .ras-close { background: none; border: 0; color: #aaa; font-size: 20px; cursor: pointer; line-height: 1; }
+      .ras-close:hover { color: #fff; }
+      .ras-status { color: #999; font-size: 11px; margin: 4px 0 12px; }
+      .ras-section { color: #999; font-size: 11px; font-weight: 600; margin: 10px 0 6px; text-transform: uppercase; letter-spacing: .04em; }
+      .ras-account {
+        display: flex; align-items: center; gap: 10px;
+        padding: 8px; margin-bottom: 6px; border: 1px solid #2b2b2e;
+        border-radius: 8px; background: #222225;
+      }
+      .ras-account.is-active { border-color: #ff4500; }
+      .ras-avatar {
+        width: 30px; height: 30px; border-radius: 50%; flex: 0 0 30px;
+        display: flex; align-items: center; justify-content: center;
+        background: #ff4500; color: #fff; font-weight: 700; font-size: 13px;
+      }
+      .ras-account.ras-anon .ras-avatar { background: #3a3a3f; }
+      .ras-info { flex: 1; min-width: 0; cursor: pointer; }
+      .ras-label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .ras-meta { color: #999; font-size: 10px; margin-top: 2px; }
+      .ras-account-btns { display: flex; gap: 4px; }
+      .ras-icon-btn { background: none; border: 0; color: #999; cursor: pointer; font-size: 14px; line-height: 1; padding: 4px; }
+      .ras-icon-btn:hover { color: #ff4500; }
+      .ras-icon-btn:disabled { opacity: .5; cursor: not-allowed; }
+      #ras-connect {
+        width: 100%; margin-top: 10px; padding: 8px;
+        background: #ff4500; color: #fff; border: 0; border-radius: 8px;
+        font: 600 12px system-ui, sans-serif; cursor: pointer;
+      }
+      #ras-connect:hover { background: #e03d00; }
+      #ras-connect:disabled { opacity: .5; cursor: progress; }
+      .ras-note { color: #888; font-size: 10px; margin-top: 10px; line-height: 1.4; }
+      .ras-toast {
+        position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+        z-index: 2147483647; background: #161617; color: #eee;
+        border: 1px solid #ff4500; border-radius: 8px; padding: 8px 14px;
+        font: 12px system-ui, sans-serif; pointer-events: none;
+        box-shadow: 0 6px 24px rgba(0,0,0,.6); max-width: calc(100vw - 32px);
+      }
+      .ras-toast.is-error { border-color: #d93900; }
+      #ras-banner {
+        position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647;
+        background: #2a1410; color: #ffe8e0; border-bottom: 2px solid #ff4500;
+        padding: 10px 16px; box-shadow: 0 4px 18px rgba(0,0,0,.6);
+        font: 13px system-ui, sans-serif; display: flex; align-items: center; gap: 12px;
+      }
+      #ras-banner .ras-banner-title { font-weight: 700; color: #ff7043; }
+      #ras-banner .ras-banner-msg { color: #f0d8d0; font-size: 12px; margin-top: 2px; line-height: 1.4; }
+      #ras-banner .ras-banner-actions { margin-left: auto; display: flex; gap: 6px; flex: 0 0 auto; }
+      #ras-banner button {
+        background: #3a2018; color: #ffd5c2; border: 1px solid #ff4500;
+        border-radius: 6px; padding: 5px 10px; cursor: pointer;
+        font: 600 11px system-ui, sans-serif;
+      }
+      #ras-banner button:hover { background: #ff4500; color: #fff; }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function toast(message, kind) {
+    const node = document.createElement('div');
+    node.className = `ras-toast${kind === 'err' ? ' is-error' : ''}`;
+    node.textContent = message;
+    document.body.appendChild(node);
+    setTimeout(() => node.remove(), CONFIG.toastMs);
+  }
+
+  const HTTPONLY_HELP = 'Enable HttpOnly cookie access in your userscript manager: ' +
+    'Tampermonkey → Advanced → Security → Allow scripts to access cookies → All, ' +
+    'or Violentmonkey → Settings → Allow HTTP-only cookies. Then reload the page.';
+  let banner = null;
+
+  function showBanner(title, message) {
+    if (!banner) {
+      banner = el('div');
+      banner.id = 'ras-banner';
+      const text = el('div');
+      text.append(el('div', 'ras-banner-title', title), el('div', 'ras-banner-msg', message));
+      const actions = el('div', 'ras-banner-actions');
+      const retry = el('button', null, 'Retry');
+      retry.addEventListener('click', verifyAccess);
+      const close = el('button', null, '×');
+      close.title = 'Dismiss';
+      close.addEventListener('click', hideBanner);
+      actions.append(retry, close);
+      banner.append(text, actions);
+      document.body.prepend(banner);
+    } else {
+      banner.querySelector('.ras-banner-title').textContent = title;
+      banner.querySelector('.ras-banner-msg').textContent = message;
+    }
+  }
+
+  function hideBanner() {
+    banner?.remove();
+    banner = null;
+  }
+
+  function showErrorBanner(err) {
+    const msg = String(err?.message || err || 'Unknown error.');
+    if (/GM_cookie is not available/i.test(msg)) {
+      showBanner(
+        'Reddit Account Switcher — unsupported userscript manager',
+        'GM_cookie is required to read Reddit session cookies. Install Tampermonkey or Violentmonkey (v2.35.1+) and reload.'
+      );
+    } else if (/HttpOnly|Could not clear|could not be restored|Could not read cookies|cookie access/i.test(msg)) {
+      showBanner('Reddit Account Switcher — cookie access blocked', HTTPONLY_HELP);
+    } else {
+      showBanner('Reddit Account Switcher — error', msg);
+    }
+  }
+
+  function setBusy(on) {
+    if (!ui) return;
+    ui.connectBtn.disabled = on;
+    for (const btn of ui.list.querySelectorAll('button')) btn.disabled = on;
+  }
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function buildUI() {
+    const launch = el('button');
+    launch.id = 'ras-launch';
+    launch.title = 'Reddit Account Switcher (Alt+A)';
+    launch.textContent = 'RS';
+
+    const panel = el('div');
+    panel.id = 'ras-panel';
+    panel.hidden = true;
+
+    const head = el('div', 'ras-head');
+    head.appendChild(el('span', 'ras-title', 'Account Switcher'));
+    const close = el('button', 'ras-close', '×');
+    close.title = 'Close';
+    head.appendChild(close);
+    panel.appendChild(head);
+
+    const status = el('div', 'ras-status');
+    panel.appendChild(status);
+    panel.appendChild(el('div', 'ras-section', 'Saved accounts'));
+
+    const list = el('div');
+    panel.appendChild(list);
+
+    const connectBtn = el('button');
+    connectBtn.id = 'ras-connect';
+    connectBtn.textContent = 'Connect new Account';
+    panel.appendChild(connectBtn);
+
+    panel.appendChild(el('div', 'ras-note',
+      'Sessions are stored locally in your userscript manager, encrypted with a local key.'
+    ));
+
+    document.body.append(launch, panel);
+
+    launch.addEventListener('click', togglePanel);
+    close.addEventListener('click', () => { panel.hidden = true; });
+    connectBtn.addEventListener('click', connectNewAccount);
+
+    ui = { launch, panel, status, list, connectBtn };
+    render();
+  }
+
+  function render() {
+    if (!ui) return;
+    ui.launch.textContent = activeId
+      ? (profiles.find(p => p.id === activeId)?.label?.[0]?.toUpperCase() || 'RS')
+      : 'RS';
+    const activeLabel = profiles.find(p => p.id === activeId)?.label;
+    const statusName = currentUsername ? `Active: u/${currentUsername}` : activeLabel ? `Active: ${activeLabel}` : 'Anonymous';
+    ui.status.textContent = `${statusName} · ${profiles.length} saved`;
+
+    ui.list.replaceChildren();
+    for (const profile of profiles) {
+      const cookies = profileCookies(profile);
+      const row = el('div', `ras-account${profile.id === activeId ? ' is-active' : ''}`);
+      const avatar = el('div', 'ras-avatar', (profile.label || '?')[0].toUpperCase());
+      const info = el('div', 'ras-info');
+      const parts = [];
+      if (profile.id === activeId) parts.push('ACTIVE');
+      if (profile.username && profile.username !== profile.label) parts.push(`u/${profile.username}`);
+      const expiry = formatExpiry(cookies);
+      if (expiry) parts.push(expiry);
+      parts.push(`${cookies.length} cookies`);
+      info.append(el('div', 'ras-label', profile.label), el('div', 'ras-meta', parts.join(' · ')));
+      info.title = 'Click to switch';
+      info.addEventListener('click', () => switchToProfile(profile.id));
+
+      const btns = el('div', 'ras-account-btns');
+      const rename = el('button', 'ras-icon-btn', '✎');
+      rename.title = 'Rename';
+      rename.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const next = prompt('Account label:', profile.label);
+        if (next == null || !next.trim()) return;
+        profile.label = next.trim();
+        saveProfiles();
+        render();
+      });
+      const remove = el('button', 'ras-icon-btn', '🗑');
+      remove.title = 'Delete';
+      remove.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!confirm(`Delete "${profile.label}"?`)) return;
+        profiles = profiles.filter(p => p.id !== profile.id);
+        cookieCache.delete(profile.id);
+        if (activeId === profile.id) setActiveId(null);
+        saveProfiles();
+        render();
+      });
+      btns.append(rename, remove);
+      row.append(avatar, info, btns);
+      ui.list.appendChild(row);
+    }
+
+    const anon = el('div', `ras-account ras-anon${!activeId ? ' is-active' : ''}`);
+    const anonInfo = el('div', 'ras-info');
+    anonInfo.append(
+      el('div', 'ras-label', 'Anonymous'),
+      el('div', 'ras-meta', !activeId ? 'ACTIVE · Sign out of Reddit' : 'Sign out of Reddit')
+    );
+    anonInfo.title = 'Log out of Reddit';
+    anonInfo.addEventListener('click', goAnonymous);
+    anon.append(el('div', 'ras-avatar', '?'), anonInfo);
+    ui.list.appendChild(anon);
+  }
+
+  function togglePanel() {
+    if (!ui) return;
+    ui.panel.hidden = !ui.panel.hidden;
+    if (!ui.panel.hidden) {
+      detectUsername().then(name => {
+        currentUsername = name;
+        render();
+      });
+    }
+  }
+
+  function bindShortcuts() {
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && ui && !ui.panel.hidden) {
+        ui.panel.hidden = true;
+        return;
+      }
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.key.toLowerCase() !== 'a') return;
+      const t = e.target;
+      if (t?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName || '')) return;
+      e.preventDefault();
+      togglePanel();
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Init
+  // ------------------------------------------------------------------
+  async function verifyAccess() {
+    try {
+      if (!globalThis.crypto?.subtle) {
+        showBanner(
+          'Reddit Account Switcher — browser unsupported',
+          'crypto.subtle (WebCrypto) is unavailable. Open Reddit over HTTPS in a modern browser.'
+        );
+        return;
+      }
+      await loadProfileCookies();
+      const cookies = await listRedditCookies();
+      if (!hasAuth(cookies) && isLoggedInDom()) {
+        showBanner('Reddit Account Switcher — cookie access blocked', HTTPONLY_HELP);
+      } else {
+        hideBanner();
+      }
+      activeId = resolveActive(cookies);
+      writeStore(CONFIG.activeKey, activeId);
+      if (activeId) syncActiveCookies(cookies, activeId);
+      currentUsername = await detectUsername();
+      render();
+      const active = profiles.find(p => p.id === activeId);
+      const days = active ? expiryDays(profileCookies(active)) : null;
+      if (days != null && days <= EXPIRY_WARNING_DAYS) {
+        toast(days <= 0
+          ? `${active.label}'s session expired — reconnect to keep using it.`
+          : `${active.label}'s session expires in ${days}d — reconnect soon.`, 'err');
+      }
+      return cookies;
+    } catch (e) {
+      console.error('[RAS] Cookie access check failed', e);
+      showErrorBanner(e);
+      return [];
+    }
+  }
+
+  async function init() {
+    addStyle();
+    buildUI();
+    bindShortcuts();
+
+    if (typeof GM_registerMenuCommand === 'function') {
+      GM_registerMenuCommand('Open Reddit Account Switcher', togglePanel);
+    }
+
+    const cookies = await verifyAccess();
+    if (readStore(CONFIG.afterLoginKey, false)) {
+      writeStore(CONFIG.afterLoginKey, false);
+      if (hasAuth(cookies)) {
+        ui.panel.hidden = false;
+        toast('Logged in — click "Connect new Account" to save this session.');
+      }
+    }
+  }
+
+  init();
+})();

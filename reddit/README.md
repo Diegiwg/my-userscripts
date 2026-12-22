@@ -1,0 +1,54 @@
+# Reddit Account Switcher
+
+A userscript inspired by [Reddit Multiple Accounts](https://addons.mozilla.org/en-US/firefox/addon/reddit-multiple-accounts/): save several Reddit sessions and switch between them in one click, without logging out and back in.
+
+## Features
+
+- **Connect new Account** — saves the currently logged-in session and auto-names it after the username (when detectable). If you are logged out, it takes you to the Reddit login page and reopens the panel after you sign in; click it again to save the account.
+- **One-click switching** — clicking a saved account swaps the Reddit cookies and reloads the page (and other open Reddit tabs on the same origin). The outgoing session is saved automatically so you can switch back instantly.
+- **Anonymous** — one click to sign out (clear Reddit cookies) and reload, while keeping all saved accounts.
+- **Rename / delete** — `✎` and `🗑` buttons on each saved account.
+- **Encrypted local storage** — session cookies are encrypted with AES-GCM before being written to the userscript manager's storage, so tokens are not visible as plain text in the manager's storage viewer.
+
+Open the panel with the **RS** button at the bottom-right, `Alt+A`, or the script's menu command in your userscript manager.
+
+## Requirements
+
+`GM_cookie` is required because Reddit's session cookies (`reddit_session`, `token_v2`, `token`, `d2_token`) are `HttpOnly` and cannot be read or written with `document.cookie`.
+
+- **Tampermonkey (Firefox)** — set `Config Mode` to `Advanced` → `Security` → `Allow scripts to access cookies` → `All`. On older Firefox builds, HttpOnly support required Tampermonkey Beta; current stable versions support it with that setting enabled.
+- **Violentmonkey** — v2.35.1+; enable HTTP-only cookie access in Violentmonkey settings (global option and per-script permission).
+
+Greasemonkey and Safari userscript managers do not support `GM_cookie`, so this script will not work there.
+
+If cookie access is missing or blocked, a banner appears at the top of the page explaining the problem (with **Retry** and **Dismiss** buttons) instead of failing silently.
+
+## Installation
+
+Open `reddit-account-switcher.user.js` in your userscript manager, or use the raw URL:
+
+```text
+https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/reddit/reddit-account-switcher.user.js
+```
+
+You can also import the local file from the Tampermonkey dashboard (`Utilities -> Import from file`) or Violentmonkey dashboard.
+
+## Updates
+
+The script header has `@updateURL` and `@downloadURL` pointing to the raw file above; bump `@version` on every change and install from the URL so automatic updates work.
+
+## Implementation notes
+
+- Unlike the reference extension (which swaps only `reddit_session`), this script snapshots and restores **all Reddit cookies** across `reddit.com` and its subdomains (`www`, `old`, `new`, `sh`, `np`, `mod`, `ads`, `oauth`, `gateway`), deduplicated by `name|domain|path`. This avoids the mixed-session problems that happen when secondary auth tokens are left behind.
+- Before switching, the script deletes the current cookies and verifies that no auth cookies remain; if they cannot be deleted, it aborts with a message instead of applying a partial session.
+- Storage uses `GM_getValue`/`GM_setValue` (the manager's own key-value DB) with a per-browser AES-GCM key generated on first run and stored under `ras-vault-key`. The decrypted cookie list is cached in memory for the current page load only. The encryption keeps tokens out of plain sight in backups and the manager's storage viewer, but the key lives in the same local storage — anyone with full access to your browser profile can still use the sessions.
+- The username is detected from the DOM (`shreddit-app[logged-in-username]`, `after-login-toast-dispatcher[username]`, embedded `__r` state, header links), falling back to `/user/me/`.
+- `BroadcastChannel` propagates switches to other open Reddit tabs on the same origin.
+- Sessions are tied to cookies only: changing your Reddit password, revoking sessions, or logging out on another device will invalidate a saved profile. Use **Connect new Account** again to refresh it.
+
+## Session lifetime and renewal
+
+- `reddit_session` is a signed cookie valid for roughly **180 days (181 days)** from login. Reddit does **not** extend it on normal browsing, so every saved profile eventually expires — there is no way to renew it silently without logging in again (Reddit's login form uses bot/CAPTCHA checks).
+- `token_v2` (the short-lived ~24 h OAuth token) and other secondary cookies **are** refreshed automatically for the active profile: every page load compares the cookie signature and re-encrypts the updated snapshot (`syncActiveCookies`). Inactive profiles get a fresh `token_v2` from Reddit on their first load after switching.
+- The panel shows `Expires in Nd` (with `⚠` under 14 days) or `Session expired ⚠`, and warns via toast when the active session is near expiry.
+- To renew an expiring account: click **Anonymous**, log in to that account on `/login/`, then click **Connect new Account**. Because re-login issues a new `reddit_session`, matching by username updates the existing profile instead of creating a duplicate.
