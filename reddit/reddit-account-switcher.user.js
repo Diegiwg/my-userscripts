@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Account Switcher
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.3.0
+// @version      0.4.0
 // @description  Save multiple Reddit sessions and switch between accounts in one click, without logging out and back in.
 // @author       Diegiwg
 // @match        https://*.reddit.com/*
@@ -653,9 +653,10 @@
     setTimeout(() => node.remove(), CONFIG.toastMs);
   }
 
-  const HTTPONLY_HELP = 'Enable HttpOnly cookie access in your userscript manager: ' +
-    'Tampermonkey → Advanced → Security → Allow scripts to access cookies → All, ' +
-    'or Violentmonkey → Settings → Allow HTTP-only cookies. Then reload the page.';
+  const HTTPONLY_HELP = 'Tampermonkey stable does not expose HttpOnly cookies via GM_cookie, ' +
+    'even with "Allow scripts to access cookies: All". Install Tampermonkey BETA ' +
+    '(gcalenpjmijncebpfijmoaglllgpjagf) with that setting on All, or use Violentmonkey ' +
+    'with "Allow HTTP-only cookies" enabled (globally and per script), then reload.';
   let banner = null;
 
   function showBanner(title, message) {
@@ -858,7 +859,10 @@
       await loadProfileCookies();
       const cookies = await listRedditCookies();
       if (!hasAuth(cookies) && isLoggedInDom()) {
-        showBanner('Reddit Account Switcher — cookie access blocked', HTTPONLY_HELP);
+        showBanner(
+          'Reddit Account Switcher — HttpOnly cookies not visible',
+          `${cookies.length} Reddit cookie(s) visible, but none of reddit_session/token_v2. ${HTTPONLY_HELP}`
+        );
       } else {
         hideBanner();
       }

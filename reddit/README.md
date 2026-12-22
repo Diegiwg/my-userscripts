@@ -16,8 +16,9 @@ Open the panel with the **RS** button at the bottom-right, `Alt+A`, or the scrip
 
 `GM_cookie` is required because Reddit's session cookies (`reddit_session`, `token_v2`, `token`, `d2_token`) are `HttpOnly` and cannot be read or written with `document.cookie`.
 
-- **Tampermonkey (Firefox)** — set `Config Mode` to `Advanced` → `Security` → `Allow scripts to access cookies` → `All`. On older Firefox builds, HttpOnly support required Tampermonkey Beta; current stable versions support it with that setting enabled.
-- **Violentmonkey** — v2.35.1+; enable HTTP-only cookie access in Violentmonkey settings (global option and per-script permission).
+- **Tampermonkey BETA** (Chrome/Edge/Firefox) — **required** for `HttpOnly` cookies via `GM_cookie`. Tampermonkey's documentation and changelog state that `HttpOnly` access is Beta-only; stable versions do not return `reddit_session`/`token_v2` even with `Config Mode: Advanced` → `Security` → `Allow scripts to access cookies: All`. Enable that setting in Beta as well.
+  - Chrome/Edge Beta extension ID: `gcalenpjmijncebpfijmoaglllgpjagf` ([Chrome Web Store](https://chromewebstore.google.com/detail/gcalenpjmijncebpfijmoaglllgpjagf)).
+- **Violentmonkey** — v2.35.1+; supports `HttpOnly` cookies in stable, but you must enable "Allow HTTP-only cookies" globally **and** for this script in its settings.
 
 Greasemonkey and Safari userscript managers do not support `GM_cookie`, so this script will not work there.
 
