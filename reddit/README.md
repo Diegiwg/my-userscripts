@@ -4,8 +4,10 @@ A userscript inspired by [Reddit Multiple Accounts](https://addons.mozilla.org/e
 
 ## Features
 
-- **Connect new Account** — saves the currently logged-in session and auto-names it after the username (when detectable). If you are logged out, it takes you to the Reddit login page and reopens the panel after you sign in; click it again to save the account.
+- **Auto-capture** — any signed-in session found on a Reddit page load is saved automatically (with the detected username as label). No manual save click is needed when you log in to a new account.
+- **Connect new Account** — saves the current session on demand; if you are logged out, it takes you to `/login/` and reopens the panel after you sign in (where the session is then auto-captured).
 - **One-click switching** — clicking a saved account swaps the Reddit cookies and reloads the page (and other open Reddit tabs on the same origin). The outgoing session is saved automatically so you can switch back instantly.
+- **Automatic cookie refresh** — the active profile's cookies are refreshed on every page load, on tab visibility, and every 5 minutes while a Reddit tab is open, so short-lived tokens stay current.
 - **Anonymous** — one click to sign out (clear Reddit cookies) and reload, while keeping all saved accounts.
 - **Rename / delete** — `✎` and `🗑` buttons on each saved account.
 - **Encrypted local storage** — session cookies are encrypted with AES-GCM before being written to the userscript manager's storage, so tokens are not visible as plain text in the manager's storage viewer.
@@ -50,6 +52,6 @@ The script header has `@updateURL` and `@downloadURL` pointing to the raw file a
 ## Session lifetime and renewal
 
 - `reddit_session` is a signed cookie valid for roughly **180 days (181 days)** from login. Reddit does **not** extend it on normal browsing, so every saved profile eventually expires — there is no way to renew it silently without logging in again (Reddit's login form uses bot/CAPTCHA checks).
-- `token_v2` (the short-lived ~24 h OAuth token) and other secondary cookies **are** refreshed automatically for the active profile: every page load compares the cookie signature and re-encrypts the updated snapshot (`syncActiveCookies`). Inactive profiles get a fresh `token_v2` from Reddit on their first load after switching.
-- The panel shows `Expires in Nd` (with `⚠` under 14 days) or `Session expired ⚠`, and warns via toast when the active session is near expiry.
-- To renew an expiring account: click **Anonymous**, log in to that account on `/login/`, then click **Connect new Account**. Because re-login issues a new `reddit_session`, matching by username updates the existing profile instead of creating a duplicate.
+- `token_v2` (the short-lived ~24 h OAuth token) and other secondary cookies **are** refreshed automatically for the active profile on page load, on tab visibility, and on a 5-minute timer (`syncActiveCookies`), so the snapshot never goes stale while the account is in use. Inactive profiles get a fresh `token_v2` from Reddit on their first load after switching.
+- **No silent renewal of `reddit_session` is possible**: its expiry timestamp is signed by Reddit and is not extended by browsing or by refreshing cookies. Refreshing cookies prevents stale secondary tokens, not the ~180-day countdown. The panel shows `Expires in Nd` (with `⚠` under 14 days) or `Session expired ⚠`, and warns via toast when the active session is near expiry.
+- To renew an expiring account: click **Anonymous**, then log in to that account on `/login/`. The new session is captured automatically on page load and, because re-login issues a new `reddit_session`, matching by username updates the existing profile instead of creating a duplicate.

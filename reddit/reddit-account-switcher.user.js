@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Account Switcher
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.5.0
+// @version      0.6.0
 // @description  Save multiple Reddit sessions and switch between accounts in one click, without logging out and back in.
 // @author       Diegiwg
 // @match        https://*.reddit.com/*
@@ -32,6 +32,8 @@
     // Let the "Switched..." toast render before the page reloads.
     reloadDelayMs: 350,
     toastMs: 3200,
+    // Reddit rotates token_v2 without navigation; refresh the active snapshot periodically.
+    refreshIntervalMs: 300000,
     // GM_cookie.list is per-URL; enumerate hosts so host-only and subdomain cookies are all captured.
     cookieUrls: [
       'https://www.reddit.com/',
@@ -402,6 +404,30 @@
     return `Expires in ${days}d${days <= EXPIRY_WARNING_DAYS ? ' ⚠' : ''}`;
   }
 
+  // A re-login issues a new reddit_session, so match by username too to
+  // renew an expiring profile instead of creating a duplicate.
+  async function upsertSession(cookies) {
+    const username = await detectUsername();
+    const existing = findBySession(cookies) ||
+      (username && profiles.find(p => p.username && p.username.toLowerCase() === username.toLowerCase()));
+    if (existing) {
+      await setProfileCookies(existing, cookies);
+      existing.username = username || existing.username;
+      saveProfiles();
+      return { profile: existing, refreshed: true, username };
+    }
+    const profile = {
+      id: uid(),
+      label: username || `Account ${profiles.length + 1}`,
+      username,
+      savedAt: Date.now(),
+    };
+    await setProfileCookies(profile, cookies);
+    profiles.push(profile);
+    saveProfiles();
+    return { profile, refreshed: false, username };
+  }
+
   async function connectNewAccount() {
     if (busy) return;
     busy = true;
@@ -413,35 +439,10 @@
         location.href = CONFIG.loginUrl;
         return;
       }
-
-      const username = await detectUsername();
-      // A re-login issues a new reddit_session, so match by username too to
-      // renew an expiring profile instead of creating a duplicate.
-      let existing = findBySession(cookies) ||
-        (username && profiles.find(p => p.username && p.username.toLowerCase() === username.toLowerCase()));
-      if (existing) {
-        await setProfileCookies(existing, cookies);
-        existing.username = username || existing.username;
-        saveProfiles();
-        setActiveId(existing.id);
-        currentUsername = username || existing.username || null;
-        toast(`Already connected as ${existing.label} — session refreshed.`, 'ok');
-        render();
-        return;
-      }
-
-      const profile = {
-        id: uid(),
-        label: username || `Account ${profiles.length + 1}`,
-        username,
-        savedAt: Date.now(),
-      };
-      await setProfileCookies(profile, cookies);
-      profiles.push(profile);
-      saveProfiles();
+      const { profile, refreshed, username } = await upsertSession(cookies);
       setActiveId(profile.id);
-      currentUsername = username;
-      toast(`Connected ${profile.label}`, 'ok');
+      currentUsername = username || profile.username || null;
+      toast(refreshed ? `Already connected as ${profile.label} — session refreshed.` : `Connected ${profile.label}`, 'ok');
       render();
     } catch (e) {
       toast(`Could not connect: ${e.message}`, 'err');
@@ -880,6 +881,7 @@
         return;
       }
       await loadProfileCookies();
+      currentUsername = null;
       const cookies = await listRedditCookies();
       if (!hasAuth(cookies) && isLoggedInDom()) {
         showBanner(
@@ -890,9 +892,16 @@
         hideBanner();
       }
       activeId = resolveActive(cookies);
+      if (!activeId && hasAuth(cookies)) {
+        // Capture any signed-in session on page load, without a manual click.
+        const { profile, refreshed, username } = await upsertSession(cookies);
+        activeId = profile.id;
+        currentUsername = username;
+        if (!refreshed) toast(`Auto-saved ${profile.label}`, 'ok');
+      }
       writeStore(CONFIG.activeKey, activeId);
       if (activeId) syncActiveCookies(cookies, activeId);
-      currentUsername = await detectUsername();
+      currentUsername = currentUsername || await detectUsername();
       render();
       const active = profiles.find(p => p.id === activeId);
       const days = active ? expiryDays(profileCookies(active)) : null;
@@ -909,6 +918,23 @@
     }
   }
 
+  function startRefreshLoop() {
+    const tick = async () => {
+      try {
+        const cookies = await listRedditCookies();
+        if (!hasAuth(cookies)) return;
+        const id = resolveActive(cookies);
+        if (id) syncActiveCookies(cookies, id);
+      } catch (e) {
+        console.warn('[RAS] Refresh failed', e);
+      }
+    };
+    setInterval(tick, CONFIG.refreshIntervalMs);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) tick();
+    });
+  }
+
   async function init() {
     addStyle();
     buildUI();
@@ -923,9 +949,10 @@
       writeStore(CONFIG.afterLoginKey, false);
       if (hasAuth(cookies)) {
         ui.panel.hidden = false;
-        toast('Logged in — click "Connect new Account" to save this session.');
+        toast('Logged in — session saved automatically.');
       }
     }
+    startRefreshLoop();
   }
 
   init();
