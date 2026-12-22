@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Account Switcher
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      0.4.0
+// @version      0.5.0
 // @description  Save multiple Reddit sessions and switch between accounts in one click, without logging out and back in.
 // @author       Diegiwg
 // @match        https://*.reddit.com/*
@@ -11,6 +11,7 @@
 // @updateURL    https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/reddit/reddit-account-switcher.user.js
 // @downloadURL  https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/reddit/reddit-account-switcher.user.js
 // @grant        GM_cookie
+// @grant        GM_info
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
@@ -653,10 +654,29 @@
     setTimeout(() => node.remove(), CONFIG.toastMs);
   }
 
-  const HTTPONLY_HELP = 'Tampermonkey stable does not expose HttpOnly cookies via GM_cookie, ' +
-    'even with "Allow scripts to access cookies: All". Install Tampermonkey BETA ' +
-    '(gcalenpjmijncebpfijmoaglllgpjagf) with that setting on All, or use Violentmonkey ' +
-    'with "Allow HTTP-only cookies" enabled (globally and per script), then reload.';
+  // GM_info.scriptHandler is "Tampermonkey" on both stable and BETA, so the
+  // banner targets the detected manager and asks for the exact setting to check.
+  function managerLabel() {
+    const info = typeof GM_info !== 'undefined' ? GM_info : null;
+    const name = info?.scriptHandler || 'Unknown userscript manager';
+    const version = info?.version || '';
+    return `${name}${version ? ` ${version}` : ''}`;
+  }
+
+  function httpOnlyHelp() {
+    const handler = (typeof GM_info !== 'undefined' && GM_info?.scriptHandler) || '';
+    if (/violentmonkey/i.test(handler)) {
+      return 'Enable "Allow HTTP-only cookies" in Violentmonkey settings (globally and for this script), then reload.';
+    }
+    if (/tampermonkey/i.test(handler)) {
+      return 'Tampermonkey stable does not expose HttpOnly cookies via GM_cookie, even with ' +
+        '"Allow scripts to access cookies: All". Install Tampermonkey BETA ' +
+        '(gcalenpjmijncebpfijmoaglllgpjagf), keep that setting on All, and reload. ' +
+        'If already on BETA, recheck the setting and disable any duplicate userscript manager.';
+    }
+    return 'This manager must expose HttpOnly cookies through GM_cookie (Tampermonkey BETA or Violentmonkey with "Allow HTTP-only cookies"), then reload.';
+  }
+
   let banner = null;
 
   function showBanner(title, message) {
@@ -693,7 +713,10 @@
         'GM_cookie is required to read Reddit session cookies. Install Tampermonkey or Violentmonkey (v2.35.1+) and reload.'
       );
     } else if (/HttpOnly|Could not clear|could not be restored|Could not read cookies|cookie access/i.test(msg)) {
-      showBanner('Reddit Account Switcher — cookie access blocked', HTTPONLY_HELP);
+      showBanner(
+        'Reddit Account Switcher — cookie access blocked',
+        `Detected: ${managerLabel()}. ${httpOnlyHelp()}`
+      );
     } else {
       showBanner('Reddit Account Switcher — error', msg);
     }
@@ -861,7 +884,7 @@
       if (!hasAuth(cookies) && isLoggedInDom()) {
         showBanner(
           'Reddit Account Switcher — HttpOnly cookies not visible',
-          `${cookies.length} Reddit cookie(s) visible, but none of reddit_session/token_v2. ${HTTPONLY_HELP}`
+          `Detected: ${managerLabel()} · ${cookies.length} Reddit cookie(s) visible, none of reddit_session/token_v2. ${httpOnlyHelp()}`
         );
       } else {
         hideBanner();

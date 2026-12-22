@@ -22,7 +22,7 @@ Open the panel with the **RS** button at the bottom-right, `Alt+A`, or the scrip
 
 Greasemonkey and Safari userscript managers do not support `GM_cookie`, so this script will not work there.
 
-If cookie access is missing or blocked, a banner appears at the top of the page explaining the problem (with **Retry** and **Dismiss** buttons) instead of failing silently.
+If cookie access is missing or blocked, a banner appears at the top of the page with the detected manager (`GM_info.scriptHandler` / version), the number of visible cookies, and manager-specific fix instructions, plus **Retry** and **Dismiss** buttons. Userscript headers have no standard `@requires` for manager edition, so the script checks the actual capability (`GM_cookie` returning `reddit_session`/`token_v2`) instead of guessing stable vs Beta from a version string.
 
 ## Installation
 
