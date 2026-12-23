@@ -43,9 +43,10 @@
 
   // Feature registry. To add a new feature: register it here, implement the
   // logic, and handle its id in applyFeature(). The panel is generated from
-  // this list automatically.
+  // this list automatically. Features are on by default; add
+  // `defaultOn: false` to make one opt-in (like Retro mode).
   const FEATURES = [
-    { id: 'siteTheme', name: 'Retro site theme', desc: 'Repaint the whole RedGifs site in 1-bit pixel black & white' },
+    { id: 'retroMode', name: 'Retro mode', desc: '1-bit pixel black & white theme for the whole site and this panel', defaultOn: false },
     { id: 'navigation', name: 'Arrow-key navigation', desc: 'Up/Down move between posts and center the selected one' },
     { id: 'autoplay', name: 'Autoplay + loop', desc: 'Videos start by themselves and loop, without clicking' },
     { id: 'download', name: 'Download media', desc: 'MP4 (with audio) or GIF (no audio) buttons on posts' },
@@ -73,7 +74,7 @@
 
   function loadSettings() {
     const defaults = {
-      ...Object.fromEntries(FEATURES.map(f => [f.id, true])),
+      ...Object.fromEntries(FEATURES.map(f => [f.id, f.defaultOn !== false])),
       blocklist: [],
       keywords: [],
       favorites: [],
@@ -104,29 +105,278 @@
   // ------------------------------------------------------------------
   // Styles
   // ------------------------------------------------------------------
+  function highlightCss() {
+    if (settings.retroMode) {
+      return `
+        [${CONFIG.selectedAttr}] {
+          outline: 3px solid #fff !important;
+          outline-offset: -3px !important;
+          box-shadow: 0 0 0 2px #000, 0 0 0 5px #fff !important;
+          border-radius: 0 !important;
+        }
+      `;
+    }
+    return `
+      [${CONFIG.selectedAttr}] {
+        outline: 3px solid #ebfa63 !important;
+        outline-offset: -3px;
+        box-shadow: 0 0 0 1px #161617, 0 0 18px rgba(235, 250, 99, .45) !important;
+        border-radius: 8px;
+      }
+    `;
+  }
+
   function addHighlightStyle() {
     const style = document.createElement('style');
     style.id = 'rgpn-style';
-    style.textContent = `
-      [${CONFIG.selectedAttr}] {
-        outline: 3px solid #fff !important;
-        outline-offset: -3px !important;
-        box-shadow: 0 0 0 2px #000, 0 0 0 5px #fff !important;
-        border-radius: 0 !important;
-      }
-    `;
+    style.textContent = highlightCss();
     document.head.appendChild(style);
   }
 
-  // Retro 1-bit UI: pure black/white, checkerboard dithering, hard pixel
-  // shadows and two embedded pixel fonts. All script surfaces share it:
-  // launcher, control panel, toasts, help dialog, lightbox and injected
-  // sidebar buttons.
-  function addPanelStyle() {
-    const style = document.createElement('style');
-    style.id = 'rgp-style';
-    style.textContent = `
-      @font-face {
+  function updateHighlightStyle() {
+    const style = document.getElementById('rgpn-style');
+    if (style) style.textContent = highlightCss();
+  }
+
+  // Classic script UI (default): dark surface, yellow accent, DM Sans.
+  // Used when Retro mode is off, so the site and the panel keep the
+  // original RedGifs look.
+  const BASE_UI_CSS = `
+/* Classic panel theme (default): dark surface, yellow accent, DM Sans. */
+      #rgp-launch {
+        position: fixed; right: 16px; bottom: 16px; z-index: 2147483647;
+        box-sizing: border-box; width: 44px; height: 44px; padding: 0; margin: 0;
+        border-radius: 50%; border: 1px solid #ebfa63; background: #161617; color: #ebfa63;
+        font: 700 13px 'DM Sans', 'Segoe UI', system-ui, sans-serif; cursor: pointer;
+        box-shadow: 0 4px 18px rgba(0,0,0,.6); outline: none;
+      }
+      #rgp-launch:hover { background: #ebfa63; color: #161617; }
+      #rgp-launch:focus-visible { outline: 2px solid #ebfa63; outline-offset: 3px; }
+
+      #rgp-panel {
+        position: fixed; right: 16px; bottom: 70px; z-index: 2147483647;
+        box-sizing: border-box; width: 320px; max-width: calc(100vw - 32px);
+        max-height: calc(100vh - 96px); display: flex; flex-direction: column;
+        margin: 0; padding: 0; overflow: hidden;
+        background: #1b1b1d; color: #eee; border: 1px solid #333; border-radius: 12px;
+        box-shadow: 0 12px 40px rgba(0,0,0,.7);
+        font: 13px 'DM Sans', 'Segoe UI', system-ui, sans-serif; text-align: left;
+      }
+      #rgp-panel[hidden] { display: none; }
+      #rgp-panel *, #rgp-launch *, #rgp-help *, #rgp-lightbox * { box-sizing: border-box; }
+      #rgp-panel [hidden] { display: none !important; }
+      #rgp-panel button, #rgp-panel input, #rgp-panel textarea, #rgp-panel select {
+        margin: 0; font-family: inherit;
+      }
+
+      #rgp-panel .rgp-head {
+        flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
+        padding: 12px 14px 8px;
+      }
+      #rgp-panel .rgp-title {
+        flex: 1 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0;
+        font-size: 15px; font-weight: 700; color: #ebfa63; white-space: nowrap;
+      }
+      #rgp-panel .rgp-title svg { flex: 0 0 auto; display: block; width: 15px; height: 15px; }
+      #rgp-panel .rgp-ver { flex: 0 0 auto; color: #777; font-size: 11px; font-weight: 500; white-space: nowrap; }
+      #rgp-panel .rgp-close {
+        flex: 0 0 auto; padding: 2px 4px; background: none; border: 0; border-radius: 4px;
+        color: #aaa; font-size: 14px; font-weight: 600; line-height: 1; cursor: pointer; outline: none;
+      }
+      #rgp-panel .rgp-close:hover { color: #ebfa63; }
+      #rgp-panel .rgp-close:focus-visible { outline: 2px solid #ebfa63; outline-offset: 2px; }
+      #rgp-panel .rgp-dither { display: none; }
+
+      #rgp-panel .rgp-body {
+        flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
+        padding: 2px 14px 12px; overscroll-behavior: contain;
+        scrollbar-width: thin; scrollbar-color: #444 transparent;
+      }
+      #rgp-panel .rgp-body::-webkit-scrollbar { width: 10px; }
+      #rgp-panel .rgp-body::-webkit-scrollbar-track { background: transparent; }
+      #rgp-panel .rgp-body::-webkit-scrollbar-thumb { background: #3a3a3e; border-radius: 5px; }
+
+      #rgp-panel .rgp-statusline {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px;
+      }
+      #rgp-panel .rgp-note { color: #999; font-size: 11px; }
+      #rgp-panel .rgp-count {
+        flex: 0 0 auto; padding: 2px 8px; background: #26262a; color: #ebfa63;
+        border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap;
+      }
+
+      #rgp-panel .rgp-search {
+        display: flex; align-items: center; gap: 6px; height: 34px;
+        margin: 0 0 10px; padding: 0 8px;
+        background: #111; border: 1px solid #333; border-radius: 8px;
+      }
+      #rgp-panel .rgp-search:focus-within { border-color: #ebfa63; }
+      #rgp-panel .rgp-search-prompt { flex: 0 0 auto; color: #ebfa63; font: 600 13px ui-monospace, 'Cascadia Mono', Consolas, monospace; }
+      #rgp-panel #rgp-search {
+        flex: 1 1 auto; width: 100%; min-width: 0; height: 30px; padding: 0;
+        background: transparent; color: #eee; border: 0; border-radius: 0; outline: none; box-shadow: none;
+        font-size: 12.5px;
+      }
+      #rgp-panel #rgp-search::placeholder { color: #777; }
+      #rgp-panel #rgp-search-clear {
+        flex: 0 0 auto; width: 20px; height: 20px; padding: 0;
+        display: inline-flex; align-items: center; justify-content: center;
+        background: #26262a; color: #aaa; border: 0; border-radius: 50%;
+        font-size: 10px; font-weight: 700; cursor: pointer; outline: none;
+      }
+      #rgp-panel #rgp-search-clear:hover { background: #ebfa63; color: #161617; }
+
+      #rgp-panel .rgp-row {
+        display: flex; align-items: flex-start; gap: 10px;
+        padding: 10px 0; border-top: 1px solid #2b2b2e; cursor: pointer; color: #eee;
+      }
+      #rgp-panel .rgp-row:first-child { border-top: 0; }
+      #rgp-panel .rgp-row:hover .rgp-name { color: #ebfa63; }
+      #rgp-panel .rgp-check {
+        flex: 0 0 auto; width: 16px; height: 16px; margin: 2px 0 0; padding: 0;
+        accent-color: #ebfa63; cursor: pointer;
+      }
+      #rgp-panel .rgp-row-text { flex: 1 1 auto; min-width: 0; }
+      #rgp-panel .rgp-name { font-weight: 600; font-size: 13px; line-height: 1.3; }
+      #rgp-panel .rgp-desc { margin-top: 2px; color: #999; font-size: 11px; line-height: 1.35; }
+
+      #rgp-panel .rgp-empty {
+        margin: 4px 0 2px; padding: 16px 8px; border: 1px dashed #333; border-radius: 8px;
+        color: #999; font-size: 12px; text-align: center;
+      }
+
+      #rgp-panel .rgp-extra { border-top: 1px solid #2b2b2e; margin-top: 8px; padding-top: 12px; }
+      #rgp-panel .rgp-extra:first-child { margin-top: 4px; }
+      #rgp-panel .rgp-extra-title { margin-bottom: 6px; font-weight: 600; color: #eee; }
+      #rgp-panel .rgp-extra-note { margin-top: 4px; color: #999; font-size: 11px; line-height: 1.35; }
+      #rgp-panel .rgp-extra textarea,
+      #rgp-panel .rgp-extra input[type="text"],
+      #rgp-panel .rgp-extra input[type="number"],
+      #rgp-panel .rgp-extra select {
+        width: 100%; margin: 0; padding: 6px 8px;
+        background: #111; color: #eee; border: 1px solid #333; border-radius: 6px; outline: none;
+        font: 12px 'DM Sans', 'Segoe UI', system-ui, sans-serif;
+      }
+      #rgp-panel .rgp-extra textarea { display: block; min-height: 64px; resize: vertical; }
+      #rgp-panel .rgp-extra textarea:focus,
+      #rgp-panel .rgp-extra input[type="text"]:focus,
+      #rgp-panel .rgp-extra input[type="number"]:focus,
+      #rgp-panel .rgp-extra select:focus { border-color: #ebfa63; }
+      #rgp-panel .rgp-extra textarea::placeholder,
+      #rgp-panel .rgp-extra input::placeholder { color: #666; opacity: 1; }
+      #rgp-panel .rgp-extra-field { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+      #rgp-panel .rgp-extra-field > label,
+      #rgp-panel .rgp-extra-field > span { flex: 0 0 112px; color: #bbb; font-size: 11px; }
+      #rgp-panel .rgp-extra-field input[type="text"],
+      #rgp-panel .rgp-extra-field input[type="number"] { flex: 1 1 auto; min-width: 0; width: auto; }
+      #rgp-panel .rgp-extra-field input[type="checkbox"] { flex: 0 0 auto; width: 16px; height: 16px; accent-color: #ebfa63; cursor: pointer; }
+      #rgp-panel .rgp-extra-field input[type="checkbox"] + span { flex: 1 1 auto; }
+
+      #rgp-panel .rgp-extra-btn,
+      #rgp-panel .rgp-reset {
+        margin: 6px 0 0; padding: 5px 10px;
+        background: none; border: 1px solid #ebfa63; border-radius: 6px; color: #ebfa63;
+        font: 600 11px 'DM Sans', 'Segoe UI', system-ui, sans-serif; cursor: pointer; outline: none;
+      }
+      #rgp-panel .rgp-extra-btn:hover:not(:disabled),
+      #rgp-panel .rgp-reset:hover { background: #ebfa63; color: #161617; }
+      #rgp-panel .rgp-extra-btn:focus-visible,
+      #rgp-panel .rgp-reset:focus-visible { outline: 2px solid #ebfa63; outline-offset: 2px; }
+      #rgp-panel .rgp-extra-btn:disabled { opacity: .55; cursor: progress; }
+      #rgp-panel .rgp-reset { margin: 0; }
+
+      #rgp-panel #rgp-favorites-list { max-height: 140px; overflow-y: auto; scrollbar-width: thin; }
+      #rgp-panel .rgp-fav-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 4px 0; border-top: 1px solid #2b2b2e;
+      }
+      #rgp-panel .rgp-fav-row:first-child { border-top: 0; }
+      #rgp-panel .rgp-fav-row a {
+        flex: 1 1 auto; min-width: 0; color: #ebfa63; font-size: 11px; text-decoration: none;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      #rgp-panel .rgp-fav-row a:hover { text-decoration: underline; }
+      #rgp-panel .rgp-fav-remove {
+        flex: 0 0 auto; padding: 2px 4px; background: none; border: 0;
+        color: #aaa; font-size: 11px; font-weight: 700; line-height: 1; cursor: pointer;
+      }
+      #rgp-panel .rgp-fav-remove:hover { color: #ebfa63; }
+
+      #rgp-panel .rgp-footer {
+        flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+        padding: 10px 14px 12px; border-top: 1px solid #2b2b2e;
+      }
+      #rgp-panel .rgp-footer-note { display: none; }
+
+      .rgp-toast {
+        position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+        z-index: 2147483647; box-sizing: border-box; max-width: calc(100vw - 32px);
+        margin: 0; padding: 8px 14px; background: #161617; color: #eee;
+        border: 1px solid #ebfa63; border-radius: 8px;
+        font: 12px 'DM Sans', 'Segoe UI', system-ui, sans-serif; text-align: center;
+        pointer-events: none; box-shadow: 0 6px 24px rgba(0,0,0,.6);
+      }
+
+      #rgp-help {
+        position: fixed; inset: 0; z-index: 2147483647; box-sizing: border-box;
+        display: flex; align-items: center; justify-content: center; padding: 16px;
+        background: rgba(0, 0, 0, .6);
+      }
+      #rgp-help[hidden] { display: none; }
+      .rgp-help-box {
+        width: 460px; max-width: 100%; max-height: 100%; overflow-y: auto;
+        margin: 0; padding: 16px 18px; background: #1b1b1d; color: #eee;
+        border: 1px solid #333; border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.7);
+        font: 13px 'DM Sans', 'Segoe UI', system-ui, sans-serif;
+      }
+      .rgp-help-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+      .rgp-help-title { color: #ebfa63; font-weight: 700; font-size: 15px; }
+      .rgp-help-close {
+        padding: 2px 4px; background: none; border: 0; border-radius: 4px;
+        color: #aaa; font-size: 14px; font-weight: 600; line-height: 1; cursor: pointer; outline: none;
+      }
+      .rgp-help-close:hover { color: #ebfa63; }
+      .rgp-help-row { display: flex; align-items: baseline; gap: 12px; padding: 5px 0; border-top: 1px solid #2b2b2e; }
+      .rgp-help-key { flex: 0 0 132px; white-space: nowrap; color: #ebfa63; font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-size: 12px; }
+      .rgp-help-desc { flex: 1 1 auto; color: #ddd; font-size: 12.5px; line-height: 1.35; }
+      .rgp-help-foot {
+        margin-top: 8px; padding-top: 8px; border-top: 1px solid #2b2b2e;
+        color: #777; font-size: 11px; text-align: center;
+      }
+
+      #rgp-lightbox {
+        position: fixed; inset: 0; z-index: 2147483647; box-sizing: border-box;
+        display: flex; align-items: center; justify-content: center; padding: 16px;
+        background: rgba(0, 0, 0, .92);
+      }
+      #rgp-lightbox[hidden] { display: none; }
+      .rgp-lb-box {
+        position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px;
+        max-width: 92vw; max-height: 94vh;
+      }
+      #rgp-lb-video { max-width: 92vw; max-height: 84vh; background: #000; border-radius: 8px; }
+      .rgp-lb-caption { max-width: 92vw; color: #ccc; font: 12px 'DM Sans', 'Segoe UI', system-ui, sans-serif; text-align: center; }
+      .rgp-lb-close {
+        position: fixed; top: 16px; right: 20px; width: 36px; height: 36px; padding: 0;
+        display: inline-flex; align-items: center; justify-content: center;
+        background: #161617; color: #ebfa63; border: 1px solid #ebfa63; border-radius: 50%;
+        font-size: 14px; font-weight: 600; line-height: 1; cursor: pointer; outline: none;
+      }
+      .rgp-lb-close:hover { background: #ebfa63; color: #161617; }
+
+      .rgp-dl-btn.busy { opacity: .55; cursor: progress; }
+
+      @media (max-width: 420px) {
+        .rgp-help-row { flex-direction: column; align-items: flex-start; gap: 4px; }
+        .rgp-help-key { flex: 0 0 auto; }
+      }
+  `;
+
+  // Retro mode UI: embedded pixel fonts + 1-bit black & white styling for
+  // every script surface (launcher, panel, toasts, help dialog, lightbox
+  // and the injected sidebar buttons).
+  const RETRO_UI_CSS = `
+@font-face {
         font-family: 'RGPPixel';
         font-style: normal;
         font-weight: 400;
@@ -553,10 +803,26 @@
           transform: none; box-shadow: 4px 4px 0 0 #fff;
         }
       }
-    `;
+  `;
+
+  function currentPanelCss() {
+    return settings.retroMode ? RETRO_UI_CSS : BASE_UI_CSS;
+  }
+
+  function addPanelStyle() {
+    if (document.getElementById('rgp-style')) return;
+    const style = document.createElement('style');
+    style.id = 'rgp-style';
+    style.textContent = currentPanelCss();
     document.head.appendChild(style);
   }
 
+  function updatePanelStyle() {
+    const style = document.getElementById('rgp-style');
+    if (style) style.textContent = currentPanelCss();
+  }
+
+  // ------------------------------------------------------------------
   // Arrow-key post navigation
   // ------------------------------------------------------------------
   const navState = { selectedId: null, loading: false };
@@ -1264,8 +1530,10 @@
   }
 
   function applyFeature(id) {
-    if (id === 'siteTheme') {
+    if (id === 'retroMode') {
+      updatePanelStyle();
       applySiteTheme();
+      updateHighlightStyle();
     } else if (id === 'autoplay') {
       if (settings.autoplay) startAutoplay();
       else stopAutoplay();
@@ -3745,7 +4013,7 @@ button[class*="_burgerButton_"] svg path { stroke: currentColor !important; }
 
   function applySiteTheme() {
     let style = document.getElementById('rgp-site-theme');
-    if (!settings.siteTheme) {
+    if (!settings.retroMode) {
       if (style) style.remove();
       return;
     }
@@ -4302,7 +4570,7 @@ button[class*="_burgerButton_"] svg path { stroke: currentColor !important; }
   // ------------------------------------------------------------------
   function init() {
     buildPanel();
-    if (settings.siteTheme) applySiteTheme();
+    if (settings.retroMode) applySiteTheme();
     if (settings.autoplay) startAutoplay();
     if (settings.download) startDownloads();
     if (settings.hideAds) applyHideAds();

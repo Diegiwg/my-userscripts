@@ -27,5 +27,5 @@ You can also import the local file from the Tampermonkey dashboard (`Utilities -
 
 ## Scripts
 
-- [`redgifs/redgifs-plus.user.js`](redgifs/README.md) — repaints the whole RedGifs site in a retro 1-bit pixel black & white theme, plus arrow-key post navigation with infinite feed, autoplay/loop, downloads and more, configured from a matching pixel control panel.
+- [`redgifs/redgifs-plus.user.js`](redgifs/README.md) — optional retro mode that repaints the whole RedGifs site and the script UI in 1-bit pixel black & white, plus arrow-key post navigation with infinite feed, autoplay/loop, downloads and more.
 - [`reddit/reddit-account-switcher.user.js`](reddit/README.md) — save and switch between multiple Reddit accounts in one click, with an Anonymous (sign out) option and encrypted local session storage.

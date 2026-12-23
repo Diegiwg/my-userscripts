@@ -1,28 +1,29 @@
 # RedGifs Plus
 
-A single userscript for RedGifs that turns the **whole site** into a **retro 1-bit UI** — pure black & white, pixel fonts, checkerboard dithering and hard pixel shadows — and adds arrow-key post navigation, video autoplay and more. It works on the home feed (`/`), on both the **For You** and **Trending** tabs, and on video pages.
+A single userscript for RedGifs with optional **Retro mode** — an opt-in **retro 1-bit UI** (pure black & white, pixel fonts, checkerboard dithering, hard pixel shadows) that reskins the entire site and the script's own panel — plus arrow-key post navigation, video autoplay and more. It works on the home feed (`/`), on both the **For You** and **Trending** tabs, and on video pages.
 
 ## Features
 
-All features are enabled by default and can be toggled independently in the script's control panel (the square `R+` button at the bottom-right of the page). Settings are saved in `localStorage`.
+All features are enabled by default and can be toggled independently in the script's control panel (the `R+` button at the bottom-right of the page). Settings are saved in `localStorage`. **Retro mode is the one opt-in exception: it is off by default**, so the site and panel keep their classic look until you enable it.
 
-### Retro site theme
+### Retro mode (optional)
 
-- **Whole interface**: the first toggle (`Retro site theme`) restyles the entire RedGifs site — top bar, left menu, search bar and search popup, tabs, feed cards (info panel, progress bar, sidebar), feed modules, niche/creator cards, filter pills, popups, auth pages, the age gate and the CookieYes consent banner — in pure black & white with pixel fonts, square corners, hard borders and checkerboard dithering. Turning it off restores the original site instantly.
+- **Off by default**: with `Retro mode` unchecked, RedGifs keeps its original look and the script's UI uses the classic theme (round `R+` launcher, dark panel with yellow `#ebfa63` accent and DM Sans, yellow selection ring, native-styled sidebar buttons). Enable `Retro mode` in the panel to switch everything to 1-bit; disable it to switch back instantly.
+- **Whole interface**: when enabled, the theme restyles the entire RedGifs site — top bar, left menu, search bar and search popup, tabs, feed cards (info panel, progress bar, sidebar), feed modules, niche/creator cards, filter pills, popups, auth pages, the age gate and the CookieYes consent banner — in pure black & white with pixel fonts, square corners, hard borders and checkerboard dithering.
+- **Script UI too**: the launcher, control panel, toasts, help dialog, lightbox controls and the injected `FAV` / `URL` / `MP4` / `GIF` sidebar buttons all switch to the 1-bit pixel style, and the selection ring turns white/black.
 - **Design tokens**: the theme overrides RedGifs' CSS custom properties at `:root` (palette, radii, typography, button states) so anything built from the design system follows automatically, plus scoped rules for components that use hardcoded values.
 - **Media stays in color**: photos, avatars and videos are left untouched; only the interface chrome is monochrome. The RedGIFs logo, icons and verified badge are flattened to white.
 - **Typography**: `VT323` is the base text font; `Press Start 2P` is used for menus, tabs, buttons, badges, headings, filter pills and card usernames.
 - **1-bit interactions**: hover, active, focus and selected states invert to white-on-black or black-on-white; scrollbars, toggles and checkboxes are square; the card sidebar becomes a stack of pixel tiles.
-- **Injected buttons**: `FAV`, `URL`, `MP4` and `GIF` in the card sidebar match the rest of the tiles.
 
 ### Control panel & retro UI
 
-- **Launcher**: square `R+` button with a blinking LED pixel, hard white pixel shadow and an inverted, pressed state while the panel is open.
-- **Panel window**: black window with a white title bar (pixel heart logo, version tag, `X` button), checkerboard dither divider, hard `6px` shadow, custom square scrollbar, `AUTO-SAVED` indicator and live counter (`24/24 ON`).
+- **Launcher**: classic round `R+` button by default; in Retro mode it becomes a square button with a blinking LED pixel, hard white pixel shadow and an inverted, pressed state while the panel is open.
+- **Panel window**: classic dark/yellow panel by default; in Retro mode it becomes a black window with a white title bar (pixel heart logo, version tag, `X` button), checkerboard dither divider, hard `6px` shadow, custom square scrollbar, `AUTO-SAVED` indicator and live counter (`24/24 ON` with Retro mode on, `23/24 ON` with it off).
 - **Search**: type in the `> SEARCH FEATURES` prompt to filter feature rows and their option sections in real time. `X` clears the query, `Esc` clears it first and closes the panel on the next press; the counter switches to `N MATCH` and an empty-state box appears when nothing matches.
 - **Pixel controls**: checkboxes render as `[ ]` / `[X]` tiles; hovering a feature row inverts it; inputs and selects invert on focus; buttons press down by `3px`; every option section has an inverted white title bar.
-- **Overlays**: toasts (`> MESSAGE`), the shortcuts help dialog and the lightbox controls use the same 1-bit style. The selected post gets a white/black ring instead of the site's yellow accent.
-- **Sidebar buttons**: the injected `FAV`, `URL`, `MP4` and `GIF` buttons are rendered as black pixel tiles with white borders, icons and labels.
+- **Overlays**: classic dark overlays by default; in Retro mode, toasts (`> MESSAGE`), the shortcuts help dialog and the lightbox controls use the same 1-bit style and the selected post gets a white/black ring instead of the site's yellow accent.
+- **Sidebar buttons**: in Retro mode, the injected `FAV`, `URL`, `MP4` and `GIF` buttons are rendered as black pixel tiles with white borders, icons and labels.
 - **Fonts**: `Press Start 2P` (display) and `VT323` (body), both SIL OFL 1.1, embedded as base64 WOFF2 — no external font requests and no `GM_*` APIs. Animations are disabled under `prefers-reduced-motion`.
 - **Panel keys**: `Esc` closes the panel and returns focus to the launcher; the panel handles its own keyboard events so feed shortcuts do not fire while interacting with it.
 
@@ -190,8 +191,9 @@ Notes:
 
 ## Implementation notes
 
-- The retro UI is plain CSS injected by `addPanelStyle()`: no classes are added to site elements except the existing `data-rgp-*` attributes, and all selectors are scoped to the script's own IDs/classes or the injected button attributes. The two `@font-face` rules live in the same `<style id="rgp-style">` tag, which also declares the `--rgp-px` / `--rgp-tt` font variables used by the site theme.
-- The site theme lives in `SITE_THEME_CSS` and is applied by `applySiteTheme()` as `<style id="rgp-site-theme">` through the `siteTheme` feature toggle. Selectors use the site's stable classes and design tokens, plus `[class*="_Button_"]`-style matches for hashed CSS-module names, so restyling is broad without touching site markup.
+- All script UI CSS is plain CSS in two constants: `BASE_UI_CSS` (classic dark/yellow look, used by default) and `RETRO_UI_CSS` (1-bit pixel look, with the two embedded `@font-face` rules and the `--rgp-px` / `--rgp-tt` font variables). `addPanelStyle()` / `updatePanelStyle()` write the active one into `<style id="rgp-style">`; no classes are added to site elements except the existing `data-rgp-*` attributes.
+- The site theme lives in `SITE_THEME_CSS` and is applied by `applySiteTheme()` as `<style id="rgp-site-theme">` only when Retro mode is on. Selectors use the site's stable classes and design tokens, plus `[class*="_Button_"]`-style matches for hashed CSS-module names, so restyling is broad without touching site markup.
+- Retro mode is the `retroMode` feature, registered with `defaultOn: false` (the only opt-in feature); `applyFeature('retroMode')` swaps the panel stylesheet, toggles the site theme and updates the selection ring via `updateHighlightStyle()`.
 - The panel is a flex column (fixed title bar, scrollable `#rgp-body`, fixed footer). `applyPanelFilter()` handles both the search query and the feature on/off state for the option sections, and updates the counter and empty state in one place.
 - The site registers its own arrow-key handler on `window` (bubble phase) and scrolls `.previewFeed`. The script uses a capture-phase listener with `preventDefault()` + `stopImmediatePropagation()` to take precedence.
 - The initial selection uses the card under the center of the viewport, the same heuristic the site uses.
