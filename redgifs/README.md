@@ -1,17 +1,37 @@
 # RedGifs Plus
 
-A single userscript for RedGifs with arrow-key post navigation and video autoplay. It works on the home feed (`/`), on both the **For You** and **Trending** tabs, and on video pages.
+A single userscript for RedGifs that turns the **whole site** into a **retro 1-bit UI** — pure black & white, pixel fonts, checkerboard dithering and hard pixel shadows — and adds arrow-key post navigation, video autoplay and more. It works on the home feed (`/`), on both the **For You** and **Trending** tabs, and on video pages.
 
 ## Features
 
-All features are enabled by default and can be toggled independently in the script's control panel (the `R+` button at the bottom-right of the page). Settings are saved in `localStorage`.
+All features are enabled by default and can be toggled independently in the script's control panel (the square `R+` button at the bottom-right of the page). Settings are saved in `localStorage`.
+
+### Retro site theme
+
+- **Whole interface**: the first toggle (`Retro site theme`) restyles the entire RedGifs site — top bar, left menu, search bar and search popup, tabs, feed cards (info panel, progress bar, sidebar), feed modules, niche/creator cards, filter pills, popups, auth pages, the age gate and the CookieYes consent banner — in pure black & white with pixel fonts, square corners, hard borders and checkerboard dithering. Turning it off restores the original site instantly.
+- **Design tokens**: the theme overrides RedGifs' CSS custom properties at `:root` (palette, radii, typography, button states) so anything built from the design system follows automatically, plus scoped rules for components that use hardcoded values.
+- **Media stays in color**: photos, avatars and videos are left untouched; only the interface chrome is monochrome. The RedGIFs logo, icons and verified badge are flattened to white.
+- **Typography**: `VT323` is the base text font; `Press Start 2P` is used for menus, tabs, buttons, badges, headings, filter pills and card usernames.
+- **1-bit interactions**: hover, active, focus and selected states invert to white-on-black or black-on-white; scrollbars, toggles and checkboxes are square; the card sidebar becomes a stack of pixel tiles.
+- **Injected buttons**: `FAV`, `URL`, `MP4` and `GIF` in the card sidebar match the rest of the tiles.
+
+### Control panel & retro UI
+
+- **Launcher**: square `R+` button with a blinking LED pixel, hard white pixel shadow and an inverted, pressed state while the panel is open.
+- **Panel window**: black window with a white title bar (pixel heart logo, version tag, `X` button), checkerboard dither divider, hard `6px` shadow, custom square scrollbar, `AUTO-SAVED` indicator and live counter (`24/24 ON`).
+- **Search**: type in the `> SEARCH FEATURES` prompt to filter feature rows and their option sections in real time. `X` clears the query, `Esc` clears it first and closes the panel on the next press; the counter switches to `N MATCH` and an empty-state box appears when nothing matches.
+- **Pixel controls**: checkboxes render as `[ ]` / `[X]` tiles; hovering a feature row inverts it; inputs and selects invert on focus; buttons press down by `3px`; every option section has an inverted white title bar.
+- **Overlays**: toasts (`> MESSAGE`), the shortcuts help dialog and the lightbox controls use the same 1-bit style. The selected post gets a white/black ring instead of the site's yellow accent.
+- **Sidebar buttons**: the injected `FAV`, `URL`, `MP4` and `GIF` buttons are rendered as black pixel tiles with white borders, icons and labels.
+- **Fonts**: `Press Start 2P` (display) and `VT323` (body), both SIL OFL 1.1, embedded as base64 WOFF2 — no external font requests and no `GM_*` APIs. Animations are disabled under `prefers-reduced-motion`.
+- **Panel keys**: `Esc` closes the panel and returns focus to the launcher; the panel handles its own keyboard events so feed shortcuts do not fire while interacting with it.
 
 ### 1. Arrow-key navigation
 
 - Intercepts `ArrowUp`/`ArrowDown` **before** the site's own handler (which scrolls the feed by one screen).
 - Moves a cursor between `[data-feed-item-id]` cards of the active feed, in visual order (row by row).
 - Centers the selected post with `scrollIntoView({ behavior: 'smooth', block: 'center' })`.
-- Highlights the selected card with a ring in the site's accent color.
+- Highlights the selected card with a white/black 1-bit ring (`outline` + hard outer shadow, no rounded corners).
 - When moving past the last loaded card, pushes the feed to the bottom to trigger the site's infinite loading and continues with the new cards. If nothing more loads, it wraps back to the first card.
 - Ignores the arrow keys while typing in a field or when Ctrl/Alt/Meta/Shift is held.
 
@@ -40,7 +60,7 @@ All features are enabled by default and can be toggled independently in the scri
 - `M` — mute / unmute the active video
 - `Space` — play / pause the active video (an explicit pause is remembered, so the autoplay sweep will not resume it)
 - `F` — fullscreen the active post
-- `?` — toggle a shortcut help overlay (`Esc` or click to close)
+- `?` — toggle a shortcut help overlay (`Esc`, the `X` button or clicking the backdrop closes it)
 - Shortcuts are ignored while typing in fields, on focused buttons/links, or with Ctrl/Alt/Meta held.
 
 ### 6. Copy media URL
@@ -164,8 +184,15 @@ Notes:
 - Install from the install URL (not from a local file import) so the manager associates the script with its update URLs.
 - To disable automatic updates, remove `@updateURL` from your local copy or turn off updates in the manager.
 
+## Credits
+
+- `Press Start 2P` by CodeMan38 and `VT323` by Peter Hull — both licensed under the SIL Open Font License 1.1 and embedded as latin-subset WOFF2 files.
+
 ## Implementation notes
 
+- The retro UI is plain CSS injected by `addPanelStyle()`: no classes are added to site elements except the existing `data-rgp-*` attributes, and all selectors are scoped to the script's own IDs/classes or the injected button attributes. The two `@font-face` rules live in the same `<style id="rgp-style">` tag, which also declares the `--rgp-px` / `--rgp-tt` font variables used by the site theme.
+- The site theme lives in `SITE_THEME_CSS` and is applied by `applySiteTheme()` as `<style id="rgp-site-theme">` through the `siteTheme` feature toggle. Selectors use the site's stable classes and design tokens, plus `[class*="_Button_"]`-style matches for hashed CSS-module names, so restyling is broad without touching site markup.
+- The panel is a flex column (fixed title bar, scrollable `#rgp-body`, fixed footer). `applyPanelFilter()` handles both the search query and the feature on/off state for the option sections, and updates the counter and empty state in one place.
 - The site registers its own arrow-key handler on `window` (bubble phase) and scrolls `.previewFeed`. The script uses a capture-phase listener with `preventDefault()` + `stopImmediatePropagation()` to take precedence.
 - The initial selection uses the card under the center of the viewport, the same heuristic the site uses.
 - The selected card is marked with `data-rgpn-selected` instead of a CSS class: the site's React rewrites card `className` on every render, but preserves custom data attributes.
