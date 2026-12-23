@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp Account Switcher
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      1.0.0
+// @version      1.0.1
 // @description  Save multiple WhatsApp Web accounts and switch between them in one click, with encrypted local session and chat-cache snapshots.
 // @author       Diegiwg
 // @match        https://web.whatsapp.com/*
@@ -629,7 +629,8 @@
     }
 
     busy = true;
-    setBusy(true);
+    setBusy(true, `Switching to ${target.label}…`, 'Saving current session and restoring account');
+    await nextPaint();
     let outgoing = null;
     try {
       // Preserve and persist the outgoing session before wiping origin storage.
@@ -671,7 +672,8 @@
   async function goAnonymous() {
     if (busy) return;
     busy = true;
-    setBusy(true);
+    setBusy(true, 'Signing out…', 'Clearing WhatsApp Web session');
+    await nextPaint();
     try {
       await clearSiteStorage();
       sessionStorage.setItem(CONFIG.switchFlagKey, '1');
@@ -867,6 +869,26 @@
         font: 600 11px system-ui, sans-serif;
       }
       #was-banner button:hover { background: #ef4444; color: #fff; }
+      #was-busy {
+        position: fixed; inset: 0; z-index: 2147483647;
+        background: rgba(0,0,0,.65); backdrop-filter: blur(2px);
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+        cursor: wait; user-select: none;
+        font: 14px system-ui, sans-serif; color: #e9edef;
+      }
+      #was-busy[hidden] { display: none; }
+      .was-spinner {
+        width: 44px; height: 44px; border-radius: 50%;
+        border: 3px solid rgba(0,168,132,.25); border-top-color: #00a884;
+        animation: was-spin .8s linear infinite;
+      }
+      .was-busy-msg { font-weight: 600; letter-spacing: .01em; }
+      .was-busy-sub { color: #8696a0; font-size: 12px; margin-top: -8px; }
+      @keyframes was-spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) {
+        .was-spinner { animation: was-pulse 1.2s ease-in-out infinite; }
+        @keyframes was-pulse { 50% { opacity: .35; } }
+      }
     `;
     document.head.appendChild(style);
   }
@@ -918,9 +940,20 @@
     }
   }
 
-  function setBusy(on) {
+  function setBusy(on, message, subtext) {
     if (!ui) return;
     for (const btn of ui.list.querySelectorAll('button')) btn.disabled = on;
+    ui.launch.disabled = on;
+    ui.busyOverlay.hidden = !on;
+    if (on) {
+      ui.busyMsg.textContent = message || 'Switching…';
+      ui.busySub.textContent = subtext || 'Saving session and reloading page';
+    }
+  }
+
+  function nextPaint() {
+    // Let the spinner paint before the heavy synchronous storage work starts.
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }
 
   function avatarNode(profile) {
@@ -986,13 +1019,25 @@
       'Full per-account sessions (localStorage, IndexedDB and chats) are kept in a local encrypted vault.'
     ));
 
-    document.body.append(backdrop, launch, panel);
+    const busyOverlay = el('div');
+    busyOverlay.id = 'was-busy';
+    busyOverlay.hidden = true;
+    const spinner = el('div', 'was-spinner');
+    const busyMsg = el('div', 'was-busy-msg', 'Switching…');
+    const busySub = el('div', 'was-busy-sub', 'Saving session and reloading page');
+    busyOverlay.append(spinner, busyMsg, busySub);
+    busyOverlay.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+
+    document.body.append(backdrop, launch, panel, busyOverlay);
 
     launch.addEventListener('click', openPanel);
     close.addEventListener('click', closePanel);
     backdrop.addEventListener('click', closePanel);
 
-    ui = { launch, backdrop, panel, status, list };
+    ui = { launch, backdrop, panel, status, list, busyOverlay, busyMsg, busySub };
     render();
   }
 
@@ -1082,7 +1127,8 @@
     if (!ui || !ui.panel.hidden) return;
     previousFocus = document.activeElement;
     inertNodes = [...document.body.children].filter(n =>
-      n !== ui.backdrop && n !== ui.panel && n.id !== 'was-banner' && !n.classList?.contains('was-toast')
+      n !== ui.backdrop && n !== ui.panel && n !== ui.busyOverlay &&
+      n.id !== 'was-banner' && !n.classList?.contains('was-toast')
     );
     for (const n of inertNodes) n.inert = true;
     ui.backdrop.hidden = false;
@@ -1093,7 +1139,7 @@
   }
 
   function closePanel() {
-    if (!ui || ui.panel.hidden) return;
+    if (busy || !ui || ui.panel.hidden) return;
     ui.panel.hidden = true;
     ui.backdrop.hidden = true;
     for (const n of inertNodes) n.inert = false;
@@ -1110,6 +1156,11 @@
     shortcutsBound = true;
     window.addEventListener('keydown', (e) => {
       if (!ui) return;
+      if (busy) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       if (ui.panel.hidden) {
         if (!e.altKey || e.ctrlKey || e.metaKey || e.key.toLowerCase() !== 'w') return;
         const t = e.target;

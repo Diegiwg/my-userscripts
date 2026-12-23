@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Account Switcher
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      1.2.1
+// @version      1.2.2
 // @description  Save multiple Reddit sessions and switch accounts in one click, without logging out. Requires Tampermonkey BETA or Violentmonkey with HttpOnly cookie access.
 // @author       Diegiwg
 // @match        https://*.reddit.com/*
@@ -474,7 +474,8 @@
     }
 
     busy = true;
-    setBusy(true);
+    setBusy(true, `Switching to ${target.label}…`, 'Saving current session and restoring cookies');
+    await nextPaint();
     try {
       // Keep the outgoing session available so switching back is instant.
       // reddit_session is the stable identifier; token_v2 alone rotates too often to match a profile.
@@ -537,7 +538,8 @@
     }
 
     busy = true;
-    setBusy(true);
+    setBusy(true, 'Signing out…', 'Clearing Reddit session');
+    await nextPaint();
     try {
       await clearRedditCookies();
       if (hasAuth(await listRedditCookies())) {
@@ -705,6 +707,26 @@
         font: 600 11px system-ui, sans-serif;
       }
       #ras-banner button:hover { background: #ff4500; color: #fff; }
+      #ras-busy {
+        position: fixed; inset: 0; z-index: 2147483647;
+        background: rgba(0,0,0,.65); backdrop-filter: blur(2px);
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+        cursor: wait; user-select: none;
+        font: 14px system-ui, sans-serif; color: #eee;
+      }
+      #ras-busy[hidden] { display: none; }
+      .ras-spinner {
+        width: 44px; height: 44px; border-radius: 50%;
+        border: 3px solid rgba(255,69,0,.25); border-top-color: #ff4500;
+        animation: ras-spin .8s linear infinite;
+      }
+      .ras-busy-msg { font-weight: 600; letter-spacing: .01em; }
+      .ras-busy-sub { color: #9a9aa0; font-size: 12px; margin-top: -8px; }
+      @keyframes ras-spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) {
+        .ras-spinner { animation: ras-pulse 1.2s ease-in-out infinite; }
+        @keyframes ras-pulse { 50% { opacity: .35; } }
+      }
     `;
     document.head.appendChild(style);
   }
@@ -791,9 +813,20 @@
     }
   }
 
-  function setBusy(on) {
+  function setBusy(on, message, subtext) {
     if (!ui) return;
     for (const btn of ui.list.querySelectorAll('button')) btn.disabled = on;
+    ui.launch.disabled = on;
+    ui.busyOverlay.hidden = !on;
+    if (on) {
+      ui.busyMsg.textContent = message || 'Switching…';
+      ui.busySub.textContent = subtext || 'Saving session and reloading page';
+    }
+  }
+
+  function nextPaint() {
+    // Let the spinner paint before cookie operations start.
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }
 
   function el(tag, className, text) {
@@ -839,13 +872,25 @@
       'Sessions are stored locally in your userscript manager, encrypted with a local key.'
     ));
 
-    document.body.append(backdrop, launch, panel);
+    const busyOverlay = el('div');
+    busyOverlay.id = 'ras-busy';
+    busyOverlay.hidden = true;
+    const spinner = el('div', 'ras-spinner');
+    const busyMsg = el('div', 'ras-busy-msg', 'Switching…');
+    const busySub = el('div', 'ras-busy-sub', 'Saving session and reloading page');
+    busyOverlay.append(spinner, busyMsg, busySub);
+    busyOverlay.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+
+    document.body.append(backdrop, launch, panel, busyOverlay);
 
     launch.addEventListener('click', openPanel);
     close.addEventListener('click', closePanel);
     backdrop.addEventListener('click', closePanel);
 
-    ui = { launch, backdrop, panel, status, list };
+    ui = { launch, backdrop, panel, status, list, busyOverlay, busyMsg, busySub };
     render();
   }
 
@@ -931,7 +976,8 @@
     previousFocus = document.activeElement;
     // Make the rest of the page unreachable by keyboard and pointer while open.
     inertNodes = [...document.body.children].filter(n =>
-      n !== ui.backdrop && n !== ui.panel && n.id !== 'ras-banner' && !n.classList?.contains('ras-toast')
+      n !== ui.backdrop && n !== ui.panel && n !== ui.busyOverlay &&
+      n.id !== 'ras-banner' && !n.classList?.contains('ras-toast')
     );
     for (const n of inertNodes) n.inert = true;
     ui.backdrop.hidden = false;
@@ -945,7 +991,7 @@
   }
 
   function closePanel() {
-    if (!ui || ui.panel.hidden) return;
+    if (busy || !ui || ui.panel.hidden) return;
     ui.panel.hidden = true;
     ui.backdrop.hidden = true;
     for (const n of inertNodes) n.inert = false;
@@ -959,6 +1005,11 @@
     // Capture phase so no key reaches Reddit while the panel is open.
     window.addEventListener('keydown', (e) => {
       if (!ui) return;
+      if (busy) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       if (ui.panel.hidden) {
         if (!e.altKey || e.ctrlKey || e.metaKey || e.key.toLowerCase() !== 'a') return;
         const t = e.target;

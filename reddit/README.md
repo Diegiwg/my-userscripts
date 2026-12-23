@@ -5,7 +5,7 @@ A userscript inspired by [Reddit Multiple Accounts](https://addons.mozilla.org/e
 ## Features
 
 - **Auto-capture** — any signed-in session found on a Reddit page load is saved automatically (with username, profile picture and all cookies). No manual save button: just log in with Reddit's own **Log In** and the account appears in the panel.
-- **One-click switching** — clicking a saved account swaps the Reddit cookies (including the `theme` light/dark preference cookie) and reloads the page (and other open Reddit tabs on the same origin). The outgoing session is saved automatically so you can switch back instantly.
+- **One-click switching** — clicking a saved account swaps the Reddit cookies (including the `theme` light/dark preference cookie) and reloads the page (and other open Reddit tabs on the same origin). The outgoing session is saved automatically so you can switch back instantly. A full-screen spinner blocks all clicks and keystrokes until the page reloads (or until an error is reported).
 - **Automatic cookie refresh** — the active profile's cookies are refreshed on every page load, on tab visibility, and every 5 minutes while a Reddit tab is open, so short-lived tokens stay current.
 - **Anonymous** — one click to sign out (clear Reddit cookies) and reload, while keeping all saved accounts.
 - **Rename / delete** — `✎` and `🗑` buttons on each saved account.

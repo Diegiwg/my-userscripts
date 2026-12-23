@@ -5,7 +5,7 @@ Switch between multiple Reddit accounts in one click, without logging out and ty
 ## Features
 
 - **Auto-capture** — any signed-in session detected on a Reddit page load is saved automatically, with the username, profile picture, and full cookie snapshot. No manual "save" button: just log in using Reddit's own **Log In** button.
-- **One-click switching** — click a saved account in the panel to swap cookies and reload. The outgoing session is saved first, so switching back is instant.
+- **One-click switching** — click a saved account in the panel to swap cookies and reload. The outgoing session is saved first, so switching back is instant, and a full-screen spinner blocks clicks and keys until reload.
 - **Anonymous** — one click to sign out of Reddit (clears Reddit cookies and reloads) while keeping your saved accounts.
 - **Automatic cookie refresh** — the active account's cookies are refreshed on every page load, when the tab becomes visible, and every 5 minutes while a Reddit tab is open. Other open Reddit tabs on the same origin reload automatically via `BroadcastChannel`.
 - **Validity at a glance** — each account shows a green `Valid · Nd left` or red `Expired — log in again` status, an `ACTIVE` badge, and its profile picture (also shown on the launcher button). No cookie-count clutter.

@@ -5,7 +5,7 @@ Save multiple WhatsApp Web accounts and switch between them in one click, withou
 ## Features
 
 - **Auto-capture** — scan the QR code with your phone as usual; once WhatsApp Web loads, the session (display name, phone number, profile picture and full local storage snapshot) is saved automatically. No manual save button.
-- **One-click switching** — click a saved account in the panel to swap the entire account state and reload. The outgoing session is saved first, so switching back is instant. Other open WhatsApp Web tabs reload automatically.
+- **One-click switching** — click a saved account in the panel to swap the entire account state and reload. The outgoing session is saved first, so switching back is instant. A full-screen spinner blocks clicks and keys until reload; other open WhatsApp Web tabs reload automatically.
 - **Session + chat cache included** — saves localStorage, sessionStorage, cookies and all account IndexedDB databases (`wawc`, `wawc_db_enc`, `model-storage`, `signal-storage`, encrypted messages and keys), so your local chat history comes back with the account. Derived search/media caches are rebuilt instead of duplicated.
 - **Anonymous** — sign out of WhatsApp Web in one click while keeping every saved account.
 - **Rename / delete** — manage saved profiles with `✎` and `🗑`, and see each profile's last-saved age and approximate size.
