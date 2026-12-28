@@ -1,3 +1,24 @@
+// ==UserScript==
+// @name         Reddit Account Switcher
+// @namespace    https://github.com/Diegiwg/my-userscripts
+// @version      1.3.0
+// @description  Save multiple Reddit sessions and switch accounts in one click, without logging out. Optional passphrase protection; requires Tampermonkey BETA or Violentmonkey with HttpOnly cookie access.
+// @author       Diegiwg
+// @match        https://*.reddit.com/*
+// @match        https://reddit.com/*
+// @icon         https://www.redditstatic.com/shreddit/assets/favicon/64x64.png
+// @license      MIT
+// @updateURL    https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/reddit/reddit-account-switcher.user.js
+// @downloadURL  https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/reddit/reddit-account-switcher.user.js
+// @grant        GM_cookie
+// @grant        GM_info
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_registerMenuCommand
+// @run-at       document-idle
+// @noframes
+// ==/UserScript==
+
 // All data stays local in the userscript manager (AES-GCM encrypted cookies;
 // optional passphrase-derived key). No external requests, analytics, or credential collection.
 (() => {

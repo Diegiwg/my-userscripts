@@ -1,3 +1,19 @@
+// ==UserScript==
+// @name         WhatsApp Account Switcher
+// @namespace    https://github.com/Diegiwg/my-userscripts
+// @version      1.1.0
+// @description  Save multiple WhatsApp Web accounts and switch between them in one click, with encrypted local session and chat-cache snapshots. Optional passphrase protection.
+// @author       Diegiwg
+// @match        https://web.whatsapp.com/*
+// @icon         https://web.whatsapp.com/favicon.ico
+// @license      MIT
+// @updateURL    https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/whatsapp/whatsapp-account-switcher.user.js
+// @downloadURL  https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/whatsapp/whatsapp-account-switcher.user.js
+// @grant        none
+// @run-at       document-start
+// @noframes
+// ==/UserScript==
+
 // Everything stays local in the browser's origin storage and in a private
 // IndexedDB vault. No external requests, analytics, or credential collection.
 (() => {
