@@ -28,5 +28,5 @@ You can also import the local file from the Tampermonkey dashboard (`Utilities -
 ## Scripts
 
 - [`redgifs/redgifs-plus.user.js`](redgifs/README.md) — optional retro mode that repaints the whole RedGifs site and the script UI in 1-bit pixel black & white, plus arrow-key post navigation with infinite feed, autoplay/loop, downloads and more.
-- [`reddit/reddit-account-switcher.user.js`](reddit/README.md) — save and switch between multiple Reddit accounts in one click, with an Anonymous (sign out) option and encrypted local session storage.
-- [`whatsapp/whatsapp-account-switcher.user.js`](whatsapp/README.md) — save and switch between multiple WhatsApp Web accounts in one click, with full local session and chat-cache snapshots in an encrypted vault.
+- [`reddit/reddit-account-switcher.user.js`](reddit/README.md) — save and switch between multiple Reddit accounts in one click, with an Anonymous (sign out) option and encrypted local session storage with optional passphrase protection.
+- [`whatsapp/whatsapp-account-switcher.user.js`](whatsapp/README.md) — save and switch between multiple WhatsApp Web accounts in one click, with full local session and chat-cache snapshots in an encrypted vault with optional passphrase protection.

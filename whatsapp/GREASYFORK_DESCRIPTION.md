@@ -9,7 +9,7 @@ Save multiple WhatsApp Web accounts and switch between them in one click, withou
 - **Session + chat cache included** — saves localStorage, sessionStorage, cookies and all account IndexedDB databases (`wawc`, `wawc_db_enc`, `model-storage`, `signal-storage`, encrypted messages and keys), so your local chat history comes back with the account. Derived search/media caches are rebuilt instead of duplicated.
 - **Anonymous** — sign out of WhatsApp Web in one click while keeping every saved account.
 - **Rename / delete** — manage saved profiles with `✎` and `🗑`, and see each profile's last-saved age and approximate size.
-- **Encrypted local vault** — serializable storage parts are AES-GCM encrypted before being written to a private local IndexedDB vault; binary records and `CryptoKey` objects stay as structured clones.
+- **Encrypted local vault** — serializable storage parts are AES-GCM encrypted before being written to a private local IndexedDB vault; binary records and `CryptoKey` objects stay as structured clones. Optional passphrase protection wraps the vault key with PBKDF2 via WebCrypto while keeping device-key mode as the default.
 - **Keyboard-friendly modal** — `Alt+W` or the **WA** launcher button opens a theme-aware panel with `↑`/`↓` / `J`/`K` navigation, `Enter`/`Space` to switch, `R` to rename, `Delete`/`Backspace` to remove, `Tab` to cycle and `Esc` to close.
 
 ## Requirements
@@ -28,7 +28,7 @@ Works on **Tampermonkey** (stable or BETA), **Violentmonkey**, or any userscript
 - One active account at a time per browser profile: all tabs on `web.whatsapp.com` share origin storage. For simultaneous accounts, use separate browser profiles or Firefox Multi-Account Containers.
 - Each profile duplicates WhatsApp's local chat cache (~10–50 MB each); delete old profiles to free browser storage.
 - Sessions can be revoked from the phone's *Linked devices* menu. Re-scan the QR code to renew an existing profile.
-- Everything stays local in your browser: no external requests, analytics, servers, or password storage. Encryption uses a locally generated key in the same browser profile, so it protects against casual inspection but not against full browser-profile access.
+- Everything stays local in your browser: no external requests, analytics, servers, or password storage. By default the encryption key is stored in the same browser profile, so it protects against casual inspection but not against full browser-profile access. Optional passphrase mode (PBKDF2-derived key, unlocked per tab session) protects the vault against offline profile/export theft; IndexedDB structured clones, metadata and WhatsApp's live session remain unencrypted.
 
 ## Links
 

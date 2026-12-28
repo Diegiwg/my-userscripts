@@ -1,19 +1,3 @@
-// ==UserScript==
-// @name         WhatsApp Account Switcher
-// @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      1.0.1
-// @description  Save multiple WhatsApp Web accounts and switch between them in one click, with encrypted local session and chat-cache snapshots.
-// @author       Diegiwg
-// @match        https://web.whatsapp.com/*
-// @icon         https://web.whatsapp.com/favicon.ico
-// @license      MIT
-// @updateURL    https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/whatsapp/whatsapp-account-switcher.user.js
-// @downloadURL  https://raw.githubusercontent.com/Diegiwg/my-userscripts/main/whatsapp/whatsapp-account-switcher.user.js
-// @grant        none
-// @run-at       document-start
-// @noframes
-// ==/UserScript==
-
 // Everything stays local in the browser's origin storage and in a private
 // IndexedDB vault. No external requests, analytics, or credential collection.
 (() => {
@@ -24,7 +8,11 @@
     vaultVersion: 1,
     switchFlagKey: 'WASW_SWITCHING',
     toastKey: 'WASW_TOAST',
+    // Tab-session cache of the unwrapped vault key (cleared on Lock/tab close).
+    sessionVaultKey: 'WASW_VAULT_SESSION',
     channelName: 'was-switch',
+    kdfIterations: 600000,
+    minPassphraseLength: 8,
     toastMs: 3400,
     refreshIntervalMs: 300000,
     minCaptureIntervalMs: 60000,
@@ -118,19 +106,6 @@
   // ------------------------------------------------------------------
   // Vault (AES-GCM encrypted serializable snapshot parts + structured clones)
   // ------------------------------------------------------------------
-  function toB64(bytes) {
-    let bin = '';
-    for (const b of bytes) bin += String.fromCharCode(b);
-    return btoa(bin);
-  }
-
-  function fromB64(b64) {
-    const bin = atob(b64);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
-  }
-
   let vaultPromise = null;
 
   function openVault() {
@@ -192,30 +167,285 @@
     await txDone(tx);
   }
 
-  let vaultKeyPromise = null;
+  function toB64(bytes) {
+    let bin = '';
+    for (const b of bytes) bin += String.fromCharCode(b);
+    return btoa(bin);
+  }
+
+  function fromB64(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  // ------------------------------------------------------------------
+  // Vault key management: device key by default, optional passphrase wrap
+  // ------------------------------------------------------------------
+  // The same AES-GCM vault key encrypts serializable snapshots. Passphrase
+  // mode stores that key wrapped under a PBKDF2-derived KEK; the unwrapped
+  // key is cached per tab session so reloads during switches do not re-prompt.
+  const VAULT_VERSION = 2;
+  const VAULT_CHECK = 'was-vault-key-check';
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+
+  let vaultMeta = null;       // passphrase config, or null for device-key mode
+  let vaultKeyRaw = null;     // base64 raw vault key while unlocked
+  let vaultKeyPromise = null; // imported AES-GCM CryptoKey
+  let vaultReady = false;
+  let authMode = null;        // null | 'unlock' | 'enable' | 'change'
+  let authBusy = false;
+
+  function isValidVaultMeta(meta) {
+    return !!(meta && meta.version === VAULT_VERSION && meta.mode === 'passphrase' &&
+      meta.kdf && meta.kdf.name === 'PBKDF2' && meta.kdf.hash === 'SHA-256' &&
+      Number.isInteger(meta.kdf.iterations) && meta.kdf.iterations > 0 &&
+      typeof meta.kdf.salt === 'string' && meta.kdf.salt &&
+      meta.wrapped && typeof meta.wrapped.iv === 'string' && typeof meta.wrapped.ct === 'string' &&
+      meta.check && typeof meta.check.iv === 'string' && typeof meta.check.ct === 'string');
+  }
+
+  function vaultFingerprint(meta) {
+    return ['v2', meta.kdf.hash, meta.kdf.iterations, meta.kdf.salt,
+      meta.wrapped.iv, meta.wrapped.ct, meta.check.iv, meta.check.ct].join('|');
+  }
+
+  function importVaultKey(rawB64) {
+    return crypto.subtle.importKey('raw', fromB64(rawB64), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+  }
+
+  async function encryptBytes(key, bytes) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes);
+    return { iv: toB64(iv), ct: toB64(new Uint8Array(ct)) };
+  }
+
+  async function decryptBytes(key, enc) {
+    const plain = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: fromB64(enc.iv) }, key, fromB64(enc.ct)
+    );
+    return new Uint8Array(plain);
+  }
+
+  async function deriveKek(passphrase, kdf) {
+    const base = await crypto.subtle.importKey(
+      'raw', encoder.encode(passphrase), 'PBKDF2', false, ['deriveKey']
+    );
+    return crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt: fromB64(kdf.salt), iterations: kdf.iterations, hash: kdf.hash },
+      base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
+    );
+  }
+
+  async function makePassphraseMeta(rawB64, passphrase) {
+    const salt = toB64(crypto.getRandomValues(new Uint8Array(16)));
+    const kdf = { name: 'PBKDF2', hash: 'SHA-256', iterations: CONFIG.kdfIterations, salt };
+    const kek = await deriveKek(passphrase, kdf);
+    const wrapped = await encryptBytes(kek, fromB64(rawB64));
+    const vaultKey = await importVaultKey(rawB64);
+    const check = await encryptBytes(vaultKey, encoder.encode(VAULT_CHECK));
+    return { version: VAULT_VERSION, mode: 'passphrase', kdf, wrapped, check };
+  }
+
+  async function verifyVaultKey(meta, rawB64) {
+    try {
+      const key = await importVaultKey(rawB64);
+      const plain = await decryptBytes(key, meta.check);
+      return decoder.decode(plain) === VAULT_CHECK;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function readSessionCache() {
+    try {
+      const raw = sessionStorage.getItem(CONFIG.sessionVaultKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed.fp === 'string' && typeof parsed.key === 'string' ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeSessionCache(meta, rawB64) {
+    try {
+      sessionStorage.setItem(CONFIG.sessionVaultKey, JSON.stringify({
+        fp: vaultFingerprint(meta), key: rawB64,
+      }));
+    } catch (_) { /* storage may be unavailable; unlock will be per reload */ }
+  }
+
+  function clearSessionCache() {
+    try { sessionStorage.removeItem(CONFIG.sessionVaultKey); } catch (_) { /* ignore */ }
+  }
+
+  async function ensureDeviceKeyRaw() {
+    const record = await vaultGet('meta', 'vaultKey');
+    if (record && record.value instanceof CryptoKey) {
+      let bytes;
+      try {
+        bytes = await crypto.subtle.exportKey('raw', record.value);
+      } catch (_) {
+        throw new Error('The existing device vault key cannot be wrapped. Delete it and re-save accounts.');
+      }
+      return toB64(new Uint8Array(bytes));
+    }
+    const raw = crypto.getRandomValues(new Uint8Array(32));
+    const key = await crypto.subtle.importKey(
+      'raw', raw, { name: 'AES-GCM' }, true, ['encrypt', 'decrypt']
+    );
+    await vaultPut('meta', { key: 'vaultKey', value: key });
+    return toB64(raw);
+  }
+
+  function isPassphraseMode() {
+    return !!vaultMeta;
+  }
+
+  function isLocked() {
+    return !!vaultMeta && !vaultKeyRaw;
+  }
+
+  function setUnlockedVaultKey(meta, rawB64) {
+    vaultKeyRaw = rawB64;
+    vaultKeyPromise = importVaultKey(rawB64);
+    vaultKeyPromise.catch(() => {});
+    if (meta) {
+      vaultMeta = meta;
+      writeSessionCache(meta, rawB64);
+    }
+  }
+
+  async function initVault() {
+    const record = await vaultGet('meta', 'vaultMeta');
+    const stored = record?.value;
+    vaultMeta = isValidVaultMeta(stored) ? stored : null;
+    vaultKeyRaw = null;
+    vaultKeyPromise = null;
+    if (!vaultMeta) {
+      vaultKeyRaw = await ensureDeviceKeyRaw();
+      return;
+    }
+    const cached = readSessionCache();
+    if (cached && cached.fp === vaultFingerprint(vaultMeta) && await verifyVaultKey(vaultMeta, cached.key)) {
+      setUnlockedVaultKey(vaultMeta, cached.key);
+      // Clean up a device key left behind by an interrupted enable/disable.
+      try { await vaultDelete('meta', 'vaultKey'); } catch (_) { /* ignore */ }
+    } else {
+      clearSessionCache();
+    }
+  }
+
+  async function unlockVault(passphrase) {
+    if (!vaultMeta) throw new Error('Passphrase protection is not enabled.');
+    const kek = await deriveKek(passphrase, vaultMeta.kdf);
+    let rawBytes;
+    try {
+      rawBytes = await decryptBytes(kek, vaultMeta.wrapped);
+    } catch (_) {
+      throw new Error('Incorrect passphrase.');
+    }
+    if (rawBytes.length !== 32) throw new Error('Vault key is corrupt.');
+    const rawB64 = toB64(rawBytes);
+    if (!await verifyVaultKey(vaultMeta, rawB64)) throw new Error('Vault key check failed.');
+    setUnlockedVaultKey(vaultMeta, rawB64);
+    try { await vaultDelete('meta', 'vaultKey'); } catch (_) { /* ignore */ }
+    return rawB64;
+  }
+
+  async function enablePassphrase(passphrase) {
+    if (vaultMeta) throw new Error('Passphrase protection is already enabled.');
+    if (!vaultKeyRaw) throw new Error('Vault is locked.');
+    const meta = await makePassphraseMeta(vaultKeyRaw, passphrase);
+    // One transaction replaces the device key with the wrapped config, so
+    // a crash can never leave the vault without a recoverable key.
+    const db = await openVault();
+    const tx = db.transaction('meta', 'readwrite');
+    tx.objectStore('meta').put({ key: 'vaultMeta', value: meta });
+    tx.objectStore('meta').delete('vaultKey');
+    await txDone(tx);
+    setUnlockedVaultKey(meta, vaultKeyRaw);
+  }
+
+  async function changePassphrase(oldPassphrase, newPassphrase) {
+    if (!vaultMeta) throw new Error('Passphrase protection is not enabled.');
+    const oldKek = await deriveKek(oldPassphrase, vaultMeta.kdf);
+    let rawBytes;
+    try {
+      rawBytes = await decryptBytes(oldKek, vaultMeta.wrapped);
+    } catch (_) {
+      throw new Error('Current passphrase is incorrect.');
+    }
+    const rawB64 = toB64(rawBytes);
+    const meta = await makePassphraseMeta(rawB64, newPassphrase);
+    await vaultPut('meta', { key: 'vaultMeta', value: meta });
+    setUnlockedVaultKey(meta, rawB64);
+  }
+
+  async function disablePassphrase() {
+    if (!vaultMeta) throw new Error('Passphrase protection is not enabled.');
+    if (!vaultKeyRaw) throw new Error('Unlock the vault before disabling the passphrase.');
+    const key = await crypto.subtle.importKey(
+      'raw', fromB64(vaultKeyRaw), { name: 'AES-GCM' }, true, ['encrypt', 'decrypt']
+    );
+    const db = await openVault();
+    const tx = db.transaction('meta', 'readwrite');
+    tx.objectStore('meta').put({ key: 'vaultKey', value: key });
+    tx.objectStore('meta').delete('vaultMeta');
+    await txDone(tx);
+    vaultMeta = null;
+    clearSessionCache();
+    vaultKeyPromise = importVaultKey(vaultKeyRaw);
+  }
+
+  async function resetVault() {
+    const raw = crypto.getRandomValues(new Uint8Array(32));
+    const key = await crypto.subtle.importKey(
+      'raw', raw, { name: 'AES-GCM' }, true, ['encrypt', 'decrypt']
+    );
+    const db = await openVault();
+    const tx = db.transaction(['profiles', 'snapshots', 'meta'], 'readwrite');
+    tx.objectStore('profiles').clear();
+    tx.objectStore('snapshots').clear();
+    tx.objectStore('meta').delete('vaultMeta');
+    tx.objectStore('meta').delete('activeId');
+    tx.objectStore('meta').put({ key: 'vaultKey', value: key });
+    await txDone(tx);
+    profiles = [];
+    activeId = null;
+    snapshotCache.clear();
+    signatureCache.clear();
+    vaultMeta = null;
+    vaultKeyRaw = toB64(raw);
+    vaultKeyPromise = importVaultKey(vaultKeyRaw);
+    clearSessionCache();
+    vaultReady = false;
+  }
+
+  function lockVault() {
+    if (!vaultMeta) return;
+    vaultKeyRaw = null;
+    vaultKeyPromise = null;
+    snapshotCache.clear();
+    clearSessionCache();
+    vaultReady = false;
+  }
 
   function getVaultKey() {
     if (vaultKeyPromise) return vaultKeyPromise;
-    vaultKeyPromise = (async () => {
-      let record = await vaultGet('meta', 'vaultKey');
-      if (!record || !(record.value instanceof CryptoKey)) {
-        const key = await crypto.subtle.generateKey(
-          { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']
-        );
-        await vaultPut('meta', { key: 'vaultKey', value: key });
-        return key;
-      }
-      return record.value;
-    })();
+    if (!vaultKeyRaw) {
+      return Promise.reject(new Error('Vault is locked. Unlock it with your passphrase.'));
+    }
+    vaultKeyPromise = importVaultKey(vaultKeyRaw);
     return vaultKeyPromise;
   }
 
   async function encryptSerializable(obj) {
     const key = await getVaultKey();
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const data = new TextEncoder().encode(JSON.stringify(obj));
-    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data);
-    return { iv: toB64(iv), ct: toB64(new Uint8Array(ct)) };
+    return encryptBytes(key, encoder.encode(JSON.stringify(obj)));
   }
 
   async function decryptSerializable(enc) {
@@ -223,10 +453,7 @@
       throw new Error('Snapshot is missing encrypted web-storage data.');
     }
     const key = await getVaultKey();
-    const plain = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: fromB64(enc.iv) }, key, fromB64(enc.ct)
-    );
-    return JSON.parse(new TextDecoder().decode(plain));
+    return JSON.parse(decoder.decode(await decryptBytes(key, enc)));
   }
 
   function estimateSize(value, depth = 0) {
@@ -251,11 +478,15 @@
   // ------------------------------------------------------------------
   // Site storage capture / restore
   // ------------------------------------------------------------------
-  function storageEntries(storage, skipKey) {
+  function isReservedSessionKey(key) {
+    return key === CONFIG.switchFlagKey || key === CONFIG.toastKey || key === CONFIG.sessionVaultKey;
+  }
+
+  function storageEntries(storage, skip) {
     const out = [];
     for (let i = 0; i < storage.length; i++) {
       const key = storage.key(i);
-      if (key == null || key === skipKey) continue;
+      if (key == null || (skip && skip(key))) continue;
       out.push([key, storage.getItem(key)]);
     }
     return out;
@@ -271,7 +502,7 @@
   function applyWebStorage(web) {
     for (const [key, value] of web.localStorage || []) localStorage.setItem(key, value);
     for (const [key, value] of web.sessionStorage || []) {
-      if (key !== CONFIG.switchFlagKey) sessionStorage.setItem(key, value);
+      if (!isReservedSessionKey(key)) sessionStorage.setItem(key, value);
     }
     // WhatsApp Web only sets path=/ JS-readable cookies (e.g. wa_web_lang_pref).
     for (const [name] of readCookies()) {
@@ -365,7 +596,13 @@
 
   async function clearSiteStorage() {
     localStorage.clear();
+    const preserved = [];
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const key = sessionStorage.key(i);
+      if (key != null && isReservedSessionKey(key)) preserved.push([key, sessionStorage.getItem(key)]);
+    }
     sessionStorage.clear();
+    for (const [key, value] of preserved) sessionStorage.setItem(key, value);
     applyWebStorage({ cookies: [] });
     await clearSiteDbs();
   }
@@ -557,7 +794,7 @@
   async function captureSnapshot() {
     const web = {
       localStorage: storageEntries(localStorage),
-      sessionStorage: storageEntries(sessionStorage, CONFIG.switchFlagKey),
+      sessionStorage: storageEntries(sessionStorage, isReservedSessionKey),
       cookies: readCookies(),
     };
     const dbs = await readSiteDbs();
@@ -588,6 +825,7 @@
   let lastCaptureAt = 0;
 
   async function captureActive(force = false) {
+    if (isLocked()) return null;
     if (!force && Date.now() - lastCaptureAt < CONFIG.minCaptureIntervalMs) return null;
     if (!await isLoggedIn()) return null;
     const snapshot = await captureSnapshot();
@@ -617,6 +855,10 @@
 
   async function switchToProfile(id) {
     if (busy) return;
+    if (isLocked()) {
+      toast('Vault is locked. Unlock it first.', 'err');
+      return;
+    }
     const target = profiles.find(p => p.id === id);
     if (!target) {
       toast('Saved account not found.', 'err');
@@ -671,6 +913,10 @@
 
   async function goAnonymous() {
     if (busy) return;
+    if (isLocked()) {
+      toast('Vault is locked. Unlock it first.', 'err');
+      return;
+    }
     busy = true;
     setBusy(true, 'Signing out…', 'Clearing WhatsApp Web session');
     await nextPaint();
@@ -728,13 +974,6 @@
   // ------------------------------------------------------------------
   // UI
   // ------------------------------------------------------------------
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = text;
-    return node;
-  }
-
   function addStyle() {
     if (document.getElementById('was-style')) return;
     const style = document.createElement('style');
@@ -846,6 +1085,35 @@
       .was-icon-btn:hover { color: #00a884; }
       .was-icon-btn:disabled { opacity: .5; cursor: not-allowed; }
       .was-note { color: var(--was-note); font-size: 10px; margin-top: 14px; line-height: 1.5; }
+      .was-vault { flex: 0 0 auto; border-top: 1px solid var(--was-border); margin-top: 12px; padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+      .was-vault[hidden] { display: none; }
+      .was-vault-label { color: var(--was-muted); font-size: 11px; }
+      .was-vault-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+      .was-vault-btn {
+        background: var(--was-card); color: var(--was-text); border: 1px solid var(--was-border);
+        border-radius: 6px; padding: 5px 8px; font: 600 11px system-ui, sans-serif; cursor: pointer;
+      }
+      .was-vault-btn:hover { border-color: #00a884; }
+      .was-vault-btn.danger:hover { border-color: #ef4444; color: #ef4444; }
+      .was-vault-btn:focus-visible { outline: 2px solid #00a884; outline-offset: 2px; }
+      .was-auth {
+        flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;
+        gap: 10px; padding: 4px 0;
+      }
+      .was-auth[hidden] { display: none; }
+      .was-auth-title { font-size: 14px; font-weight: 700; }
+      .was-auth-hint { color: var(--was-muted); font-size: 11px; line-height: 1.45; }
+      .was-input {
+        width: 100%; box-sizing: border-box; background: var(--was-card); color: var(--was-text);
+        border: 1px solid var(--was-border); border-radius: 8px; padding: 9px 10px;
+        font: 13px system-ui, sans-serif;
+      }
+      .was-input:focus { outline: 2px solid #00a884; outline-offset: 1px; }
+      .was-input[hidden] { display: none; }
+      .was-auth-error { color: #ff8a80; font-size: 11px; min-height: 14px; }
+      .was-auth-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+      .was-primary { background: #00a884; color: #fff; border-color: #00a884; }
+      .was-primary:hover { background: #008f70; color: #fff; }
       .was-toast {
         position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
         z-index: 2147483647; background: var(--was-toast-bg); color: var(--was-text);
@@ -942,7 +1210,7 @@
 
   function setBusy(on, message, subtext) {
     if (!ui) return;
-    for (const btn of ui.list.querySelectorAll('button')) btn.disabled = on;
+    for (const btn of ui.panel.querySelectorAll('button')) btn.disabled = on;
     ui.launch.disabled = on;
     ui.busyOverlay.hidden = !on;
     if (on) {
@@ -982,6 +1250,13 @@
     return `Saved ${new Date(ts).toLocaleDateString()}`;
   }
 
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
   function buildUI() {
     if (ui) return;
     const backdrop = el('div');
@@ -1007,7 +1282,8 @@
 
     const status = el('div', 'was-status');
     panel.appendChild(status);
-    panel.appendChild(el('div', 'was-section', 'Saved accounts'));
+    const section = el('div', 'was-section', 'Saved accounts');
+    panel.appendChild(section);
 
     const listWrap = el('div');
     listWrap.id = 'was-list-wrap';
@@ -1015,9 +1291,43 @@
     listWrap.appendChild(list);
     panel.appendChild(listWrap);
 
-    panel.appendChild(el('div', 'was-note',
-      'Full per-account sessions (localStorage, IndexedDB and chats) are kept in a local encrypted vault.'
-    ));
+    const authForm = el('form', 'was-auth');
+    authForm.hidden = true;
+    const authTitle = el('div', 'was-auth-title');
+    const authHint = el('div', 'was-auth-hint');
+    const authOld = el('input', 'was-input');
+    authOld.type = 'password';
+    authOld.placeholder = 'Passphrase';
+    authOld.autocomplete = 'current-password';
+    const authNew = el('input', 'was-input');
+    authNew.type = 'password';
+    authNew.placeholder = 'New passphrase';
+    authNew.autocomplete = 'new-password';
+    const authConfirm = el('input', 'was-input');
+    authConfirm.type = 'password';
+    authConfirm.placeholder = 'Confirm new passphrase';
+    authConfirm.autocomplete = 'new-password';
+    const authError = el('div', 'was-auth-error');
+    authError.setAttribute('role', 'alert');
+    const authButtons = el('div', 'was-auth-buttons');
+    const authSubmit = el('button', 'was-vault-btn was-primary', 'Unlock');
+    authSubmit.type = 'submit';
+    const authCancel = el('button', 'was-vault-btn', 'Cancel');
+    authCancel.type = 'button';
+    const authReset = el('button', 'was-vault-btn danger', 'Forgot passphrase? Reset vault');
+    authReset.type = 'button';
+    authButtons.append(authSubmit, authCancel, authReset);
+    authForm.append(authTitle, authHint, authOld, authNew, authConfirm, authError, authButtons);
+    panel.appendChild(authForm);
+
+    const vaultBox = el('div', 'was-vault');
+    const vaultLabel = el('div', 'was-vault-label');
+    const vaultActions = el('div', 'was-vault-actions');
+    vaultBox.append(vaultLabel, vaultActions);
+    panel.appendChild(vaultBox);
+
+    const note = el('div', 'was-note');
+    panel.appendChild(note);
 
     const busyOverlay = el('div');
     busyOverlay.id = 'was-busy';
@@ -1036,14 +1346,171 @@
     launch.addEventListener('click', openPanel);
     close.addEventListener('click', closePanel);
     backdrop.addEventListener('click', closePanel);
+    authForm.addEventListener('submit', onAuthSubmit);
+    authCancel.addEventListener('click', () => {
+      if (isLocked()) closePanel();
+      else {
+        authMode = null;
+        authError.textContent = '';
+        render();
+        ui.panel.focus();
+      }
+    });
+    authReset.addEventListener('click', () => {
+      if (!confirm('Reset vault? All saved accounts, sessions and chat caches will be permanently deleted. Your passphrase cannot be recovered.')) return;
+      if (!confirm('Are you sure? Saved sessions will be removed from this browser.')) return;
+      runAuthAction(async () => {
+        await resetVault();
+        authMode = null;
+        toast('Vault reset. Saved accounts were cleared.', 'ok');
+        await onVaultUnlocked();
+      });
+    });
 
-    ui = { launch, backdrop, panel, status, list, busyOverlay, busyMsg, busySub };
+    ui = {
+      launch, backdrop, panel, status, section, listWrap, list,
+      authForm, authTitle, authHint, authOld, authNew, authConfirm, authError,
+      authSubmit, authCancel, authReset,
+      vaultBox, vaultLabel, vaultActions, note, busyOverlay, busyMsg, busySub,
+    };
     render();
+  }
+
+  function validateNewPassphrase(passphrase, confirmation) {
+    if (passphrase.length < CONFIG.minPassphraseLength) {
+      throw new Error(`Passphrase must be at least ${CONFIG.minPassphraseLength} characters.`);
+    }
+    if (passphrase !== confirmation) throw new Error('Passphrases do not match.');
+  }
+
+  async function runAuthAction(fn) {
+    if (authBusy) return;
+    authBusy = true;
+    if (ui) {
+      ui.authError.textContent = '';
+      for (const control of ui.authForm.querySelectorAll('input, button')) control.disabled = true;
+    }
+    try {
+      await fn();
+    } catch (e) {
+      if (ui) ui.authError.textContent = String(e?.message || e || 'Operation failed.');
+    } finally {
+      authBusy = false;
+      if (ui) {
+        for (const control of ui.authForm.querySelectorAll('input, button')) control.disabled = false;
+      }
+      render();
+    }
+  }
+
+  function onAuthSubmit(e) {
+    e.preventDefault();
+    if (!ui || authBusy) return;
+    const mode = isLocked() ? 'unlock' : authMode;
+    const oldPass = ui.authOld.value;
+    const newPass = ui.authNew.value;
+    const confirmation = ui.authConfirm.value;
+    runAuthAction(async () => {
+      if (mode === 'unlock') {
+        if (!oldPass) throw new Error('Enter your passphrase.');
+        await unlockVault(oldPass);
+        ui.authOld.value = '';
+        authMode = null;
+        toast('Vault unlocked.', 'ok');
+        await onVaultUnlocked();
+      } else if (mode === 'enable') {
+        validateNewPassphrase(newPass, confirmation);
+        await enablePassphrase(newPass);
+        ui.authOld.value = '';
+        ui.authNew.value = '';
+        ui.authConfirm.value = '';
+        authMode = null;
+        toast('Passphrase protection enabled.', 'ok');
+      } else if (mode === 'change') {
+        if (!oldPass) throw new Error('Enter your current passphrase.');
+        validateNewPassphrase(newPass, confirmation);
+        await changePassphrase(oldPass, newPass);
+        ui.authOld.value = '';
+        ui.authNew.value = '';
+        ui.authConfirm.value = '';
+        authMode = null;
+        toast('Passphrase changed.', 'ok');
+      }
+    });
+  }
+
+  function openAuth(mode) {
+    if (!ui) return;
+    if (isLocked()) mode = 'unlock';
+    authMode = mode;
+    ui.authOld.value = '';
+    ui.authNew.value = '';
+    ui.authConfirm.value = '';
+    ui.authError.textContent = '';
+    render();
+    focusAuthInput();
+  }
+
+  function focusAuthInput() {
+    if (!ui || ui.authForm.hidden) return;
+    const mode = isLocked() ? 'unlock' : authMode;
+    const target = mode === 'enable' ? ui.authNew : ui.authOld;
+    target?.focus();
+  }
+
+  function configureAuthForm(mode) {
+    ui.authTitle.textContent = mode === 'unlock' ? 'Unlock vault'
+      : mode === 'enable' ? 'Enable passphrase' : 'Change passphrase';
+    ui.authHint.textContent = mode === 'unlock'
+      ? 'Enter your passphrase. It is never stored; the vault stays unlocked for this tab until you lock it or close the tab.'
+      : mode === 'enable'
+        ? `At least ${CONFIG.minPassphraseLength} characters. The passphrase is never stored; losing it requires resetting the vault.`
+        : `Enter the current passphrase and a new one (at least ${CONFIG.minPassphraseLength} characters).`;
+    ui.authOld.hidden = mode === 'enable';
+    ui.authNew.hidden = mode === 'unlock';
+    ui.authConfirm.hidden = mode === 'unlock';
+    ui.authOld.placeholder = mode === 'change' ? 'Current passphrase' : 'Passphrase';
+    ui.authSubmit.textContent = mode === 'unlock' ? 'Unlock' : mode === 'enable' ? 'Enable' : 'Change passphrase';
+    ui.authCancel.textContent = mode === 'unlock' && isLocked() ? 'Close' : 'Cancel';
+    ui.authReset.hidden = mode !== 'unlock';
+  }
+
+  function renderVaultControls() {
+    ui.vaultLabel.textContent = isPassphraseMode()
+      ? 'Passphrase protection: on · unlocked'
+      : 'Encryption key: stored on this device';
+    ui.vaultActions.replaceChildren();
+    const addButton = (label, className, onClick) => {
+      const button = el('button', `was-vault-btn${className ? ` ${className}` : ''}`, label);
+      button.type = 'button';
+      button.addEventListener('click', onClick);
+      ui.vaultActions.appendChild(button);
+      return button;
+    };
+    if (isPassphraseMode()) {
+      addButton('Change passphrase', '', () => openAuth('change'));
+      addButton('Lock', '', () => {
+        lockVault();
+        authMode = null;
+        toast('Vault locked.', 'ok');
+        render();
+      });
+      addButton('Disable passphrase', 'danger', () => {
+        if (!confirm('Disable passphrase protection? The vault key will be stored on this device again.')) return;
+        runAuthAction(async () => {
+          await disablePassphrase();
+          toast('Passphrase protection disabled.', 'ok');
+        });
+      });
+    } else {
+      addButton('Enable passphrase', '', () => openAuth('enable'));
+    }
   }
 
   function render() {
     if (!ui) return;
     const active = profiles.find(p => p.id === activeId);
+    const locked = isLocked();
     ui.launch.replaceChildren();
     if (active?.avatarUrl) {
       const img = el('img');
@@ -1053,8 +1520,30 @@
     } else {
       ui.launch.textContent = active ? (active.label?.[0]?.toUpperCase() || 'WA') : 'WA';
     }
+    ui.launch.title = locked
+      ? 'WhatsApp Account Switcher (Alt+W) — vault locked'
+      : 'WhatsApp Account Switcher (Alt+W)';
     const statusName = currentLabel ? `Active: ${currentLabel}` : active ? `Active: ${active.label}` : 'Anonymous';
-    ui.status.textContent = `${statusName} · ${profiles.length} saved`;
+    ui.status.textContent = `${statusName} · ${profiles.length} saved${locked ? ' · vault locked' : ''}`;
+
+    const mode = locked ? 'unlock' : authMode;
+    const showForm = !!mode;
+    ui.section.hidden = locked || showForm;
+    ui.listWrap.hidden = locked || showForm;
+    ui.vaultBox.hidden = locked || showForm;
+    ui.authForm.hidden = !showForm;
+    ui.note.textContent = isPassphraseMode()
+      ? (locked
+        ? 'Saved snapshots are encrypted and locked. Metadata, IndexedDB structured clones and the live WhatsApp session are not protected by this vault.'
+        : 'Serializable snapshots are encrypted with a passphrase-derived key. Metadata, IndexedDB structured clones and live WhatsApp storage are not protected.')
+      : 'Serializable snapshots are encrypted with a key stored in this origin. Binary values, CryptoKey records and the live WhatsApp session are not encrypted.';
+
+    if (showForm) {
+      configureAuthForm(mode);
+      ui.list.replaceChildren();
+      return;
+    }
+    renderVaultControls();
 
     ui.list.replaceChildren();
     for (const profile of profiles) {
@@ -1134,12 +1623,20 @@
     ui.backdrop.hidden = false;
     ui.panel.hidden = false;
     document.body.style.overflow = 'hidden';
-    ui.panel.focus();
     render();
+    if (isLocked()) focusAuthInput();
+    else ui.panel.focus();
   }
 
   function closePanel() {
     if (busy || !ui || ui.panel.hidden) return;
+    if (!isLocked() && authMode) {
+      authMode = null;
+      ui.authError.textContent = '';
+      ui.authOld.value = '';
+      ui.authNew.value = '';
+      ui.authConfirm.value = '';
+    }
     ui.panel.hidden = true;
     ui.backdrop.hidden = true;
     for (const n of inertNodes) n.inert = false;
@@ -1174,11 +1671,21 @@
       e.stopImmediatePropagation();
       if (e.key === 'Escape') {
         e.preventDefault();
-        closePanel();
+        if (authMode && !isLocked()) {
+          authMode = null;
+          ui.authError.textContent = '';
+          ui.authOld.value = '';
+          ui.authNew.value = '';
+          ui.authConfirm.value = '';
+          render();
+          ui.panel.focus();
+        } else {
+          closePanel();
+        }
         return;
       }
 
-      const focusables = [...ui.panel.querySelectorAll('button, [tabindex="0"]')]
+      const focusables = [...ui.panel.querySelectorAll('button, input, [tabindex="0"]')]
         .filter(n => !n.disabled && n.offsetParent !== null);
       const rows = [...ui.list.querySelectorAll('.was-account')];
 
@@ -1230,7 +1737,7 @@
 
   function startRefreshLoop() {
     const tick = async () => {
-      if (busy || document.hidden) return;
+      if (busy || document.hidden || isLocked() || !vaultReady) return;
       try {
         if (!await isLoggedIn()) return;
         const active = profiles.find(p => p.id === activeId);
@@ -1247,6 +1754,38 @@
   }
 
   let initStarted = false;
+  let loginCaptureRunning = false;
+
+  async function runLoginCapture() {
+    if (loginCaptureRunning || isLocked()) return;
+    loginCaptureRunning = true;
+    try {
+      // Capture the current signed-in session on load (including right after QR scan).
+      if (await waitForLogin()) {
+        if (isLocked()) return;
+        const profile = await captureActive();
+        currentLabel = profile?.label || profiles.find(p => p.id === activeId)?.label || currentLabel;
+        render();
+      }
+    } catch (e) {
+      console.warn('[WAS] Login capture failed', e);
+    } finally {
+      loginCaptureRunning = false;
+    }
+  }
+
+  async function onVaultUnlocked() {
+    if (isLocked()) {
+      render();
+      return;
+    }
+    vaultReady = true;
+    const active = profiles.find(p => p.id === activeId);
+    currentLabel = active?.label || currentLabel;
+    render();
+    // Wait for the chat list in the background so unlock stays responsive.
+    runLoginCapture();
+  }
 
   async function startInit() {
     if (initStarted) return;
@@ -1258,9 +1797,10 @@
         return;
       }
       addStyle();
+      await initVault();
+      await loadState();
       buildUI();
       bindShortcuts();
-      await loadState();
       hideBanner();
 
       const pendingToast = sessionStorage.getItem(CONFIG.toastKey);
@@ -1272,15 +1812,8 @@
       const active = profiles.find(p => p.id === activeId);
       currentLabel = active?.label || null;
       render();
-
-      // Capture the current signed-in session on load (including right after QR scan).
-      if (await waitForLogin()) {
-        const profile = await captureActive();
-        currentLabel = profile?.label || active?.label || null;
-        render();
-      } else {
-        render();
-      }
+      if (!isLocked()) await onVaultUnlocked();
+      else render();
       startRefreshLoop();
     } catch (e) {
       console.error('[WAS] Init failed', e);

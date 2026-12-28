@@ -10,7 +10,7 @@ Switch between multiple Reddit accounts in one click, without logging out and ty
 - **Automatic cookie refresh** — the active account's cookies are refreshed on every page load, when the tab becomes visible, and every 5 minutes while a Reddit tab is open. Other open Reddit tabs on the same origin reload automatically via `BroadcastChannel`.
 - **Validity at a glance** — each account shows a green `Valid · Nd left` or red `Expired — log in again` status, an `ACTIVE` badge, and its profile picture (also shown on the launcher button). No cookie-count clutter.
 - **Theme-aware modal** — fixed-height panel with a scrollable account list that follows Reddit's dark/light theme. The Reddit `theme` cookie (`1` = light, `2` = dark) is part of every cookie snapshot, so your visual preference travels with each account.
-- **Encrypted local storage** — sessions are encrypted with AES-GCM before being written to the userscript manager's storage, so tokens are not visible as plain text in its storage viewer.
+- **Encrypted local storage** — sessions are encrypted with AES-GCM before being written to the userscript manager's storage, so tokens are not visible as plain text in its storage viewer. Optional passphrase protection wraps the vault key with PBKDF2 via WebCrypto while keeping device-key mode as the default; use it if your browser profile or manager backups may be copied.
 - **Diagnostic banner** — if cookie access is blocked, a banner at the top of the page reports the detected userscript manager/version, the number of visible cookies, and manager-specific fix instructions.
 
 ## Requirements (important)
@@ -54,8 +54,8 @@ The panel is a modal: while open, a backdrop and `inert` block all mouse/keyboar
 ## Privacy and security
 
 - Everything stays in your browser: **no external requests, no analytics, no servers, no password storage**.
-- Session cookies are encrypted at rest with AES-GCM using a locally generated key stored in the same userscript manager storage. This keeps tokens out of plain sight in backups and the storage viewer, but does not protect against someone with full access to your browser profile.
-- A `reddit_session` cookie grants full access to the corresponding Reddit account. Treat your browser profile, manager backups, and exports accordingly.
+- Session cookies are encrypted at rest with AES-GCM. By default the key is stored in the same userscript manager storage, so this keeps tokens out of plain sight in the storage viewer but does not protect against someone with full access to your browser profile. Optional passphrase mode (PBKDF2 via WebCrypto) wraps the vault key and protects saved snapshots against offline profile/export theft; the unwrapped key is cached per tab in `sessionStorage` while unlocked.
+- A `reddit_session` cookie is a bearer token that grants full access to the corresponding Reddit account. Treat your browser profile, manager backups, and exports accordingly. Profile metadata (labels, usernames, timestamps, avatar URLs) and the live browser cookies remain unencrypted; malicious extensions or unlocked tabs are outside the threat model.
 - This script swaps cookies globally in the browser profile; it does **not** isolate tabs the way Firefox Multi-Account Containers does. Avoid simultaneous write actions in multiple Reddit tabs during a switch.
 
 ## Troubleshooting

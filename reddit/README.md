@@ -9,7 +9,7 @@ A userscript inspired by [Reddit Multiple Accounts](https://addons.mozilla.org/e
 - **Automatic cookie refresh** — the active profile's cookies are refreshed on every page load, on tab visibility, and every 5 minutes while a Reddit tab is open, so short-lived tokens stay current.
 - **Anonymous** — one click to sign out (clear Reddit cookies) and reload, while keeping all saved accounts.
 - **Rename / delete** — `✎` and `🗑` buttons on each saved account.
-- **Encrypted local storage** — session cookies are encrypted with AES-GCM before being written to the userscript manager's storage, so tokens are not visible as plain text in the manager's storage viewer.
+- **Encrypted local storage** — session cookies are encrypted with AES-GCM before being written to the userscript manager's storage. The default key is generated once and stored on the same device; an **optional passphrase** (PBKDF2 via WebCrypto) protects the vault against browser-profile or export theft. See [Security and threat model](#security-and-threat-model).
 
 Open the panel with the **RS** button at the bottom-right, `Alt+A`, or the script's menu command in your userscript manager.
 
@@ -32,6 +32,19 @@ Greasemonkey and Safari userscript managers do not support `GM_cookie`, so this 
 
 If cookie access is missing or blocked, a banner appears at the top of the page with the detected manager (`GM_info.scriptHandler` / version), the number of visible cookies, and manager-specific fix instructions, plus **Retry** and **Dismiss** buttons. Userscript headers have no standard `@requires` for manager edition, so the script checks the actual capability (`GM_cookie` returning `reddit_session`/`token_v2`) instead of guessing stable vs Beta from a version string.
 
+## Security and threat model
+
+Reddit session cookies (`reddit_session`, `token_v2`, `token`, `d2_token`) are **bearer tokens**: anyone who copies a valid value can act as that account until the session is revoked or expires. Treat your browser profile, userscript-manager backups, and any exported vault data as login credentials.
+
+- **What is encrypted.** The cookie snapshots stored by this script (`ras-profiles`) are encrypted with AES-256-GCM, using a random 12-byte IV per snapshot, so tokens are not visible as plain text in the manager's storage viewer or in a casual backup of it.
+- **Default mode (zero-friction, device key).** On first run the script generates a random 256-bit vault key and stores it under `ras-vault-key` in the same manager storage as the ciphertext. This protects against casual inspection, shoulder-surfing the storage viewer, or an accidental export of just the profiles list. It does **not** protect against someone who can read your whole browser profile or manager storage: they can read the key and decrypt the sessions.
+- **Optional passphrase mode.** Enable it from the panel. The same vault key is wrapped (encrypted) under a key derived from your passphrase with WebCrypto **PBKDF2-HMAC-SHA-256** (600,000 iterations, random 16-byte salt). Only the wrapped key, salt and iteration count are stored (`ras-vault-meta`); the passphrase itself is never stored. Changing the passphrase rewraps the same vault key. This protects the saved snapshots if someone obtains an offline copy of the browser profile / manager storage without the passphrase.
+- **Unlocked key lifetime.** To keep account switches working across page reloads, the unwrapped vault key is cached in this tab's `sessionStorage` (`ras-vault-session`) while the vault is unlocked. It is **per-tab**, not shared across tabs; it is cleared by **Lock** and when the tab closes, though browsers may restore `sessionStorage` after a crash/session restore. On a new tab or after it is cleared you must enter the passphrase again. Page scripts on `reddit.com` can read `sessionStorage`, so a compromised page could read the cached key (though not the GM-stored ciphertext directly). **Lock** clears the in-memory decrypted cookies and cached key and pauses auto-capture/cookie refresh until you unlock.
+- **Forgot passphrase.** There is no recovery: click **Forgot passphrase? Reset vault** to delete all saved profiles and start over. The live Reddit login in your browser is not changed.
+- **What this does not protect.** AES-GCM at rest does not protect the live cookies in the browser's cookie jar, an already logged-in browser, an unlocked tab, a malicious extension or userscript with `GM_cookie`/manager access, page XSS, memory inspection, or keyloggers. Reddit can invalidate sessions server-side (log out everywhere / change password / revoke sessions); that is the recovery step if a session token leaks.
+- **What is not encrypted.** Profile metadata — labels, usernames, avatar URLs and timestamps — is stored in plaintext in `ras-profiles`. Only the cookie payload (`encCookies`) is encrypted.
+- **Tabs and sync.** `BroadcastChannel` (`ras-switch`) only sends a `switched` notification with the new profile id and reloads other open Reddit tabs; it never sends keys, cookies or passphrases.
+
 ## Installation
 
 Open `reddit-account-switcher.user.js` in your userscript manager, or use the raw URL:
@@ -50,7 +63,7 @@ The script header has `@updateURL` and `@downloadURL` pointing to the raw file a
 
 - Unlike the reference extension (which swaps only `reddit_session`), this script snapshots and restores **all Reddit cookies** across `reddit.com` and its subdomains (`www`, `old`, `new`, `sh`, `np`, `mod`, `ads`, `oauth`, `gateway`), deduplicated by `name|domain|path`. This avoids the mixed-session problems that happen when secondary auth tokens are left behind.
 - Before switching, the script deletes the current cookies and verifies that no auth cookies remain; if they cannot be deleted, it aborts with a message instead of applying a partial session.
-- Storage uses `GM_getValue`/`GM_setValue` (the manager's own key-value DB) with a per-browser AES-GCM key generated on first run and stored under `ras-vault-key`. The decrypted cookie list is cached in memory for the current page load only. The encryption keeps tokens out of plain sight in backups and the manager's storage viewer, but the key lives in the same local storage — anyone with full access to your browser profile can still use the sessions.
+- Storage uses `GM_getValue`/`GM_setValue` (the manager's own key-value DB). In the default device-key mode the AES-GCM vault key generated on first run lives under `ras-vault-key`; in passphrase mode `ras-vault-meta` stores the vault key wrapped under a PBKDF2-derived key (the unwrapped key is cached per tab in `sessionStorage`). The decrypted cookie list is cached in memory for the current page load / unlocked session only. The panel has **Enable passphrase**, **Change passphrase**, **Lock**, **Disable passphrase** and **Forgot passphrase? Reset vault** controls. See the threat model above.
 - The username is detected from the DOM (`shreddit-app[logged-in-username]`, `after-login-toast-dispatcher[username]`, embedded `__r` state, header links), falling back to `/user/me/`.
 - `BroadcastChannel` propagates switches to other open Reddit tabs on the same origin.
 - Sessions are tied to cookies only: changing your Reddit password, revoking sessions, or logging out on another device will invalidate a saved profile. Log in again to refresh it (auto-capture updates the existing profile by username).
