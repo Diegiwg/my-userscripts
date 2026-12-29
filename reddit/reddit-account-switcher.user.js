@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Account Switcher
 // @namespace    https://github.com/Diegiwg/my-userscripts
-// @version      1.3.0
+// @version      1.3.1
 // @description  Save multiple Reddit sessions and switch accounts in one click, without logging out. Optional passphrase protection; requires Tampermonkey BETA or Violentmonkey with HttpOnly cookie access.
 // @author       Diegiwg
 // @match        https://*.reddit.com/*
@@ -28,7 +28,8 @@
     profilesKey: 'ras-profiles',
     vaultKey: 'ras-vault-key',
     vaultMetaKey: 'ras-vault-meta',
-    // Tab-session cache of the unwrapped vault key (cleared on Lock/tab close).
+    // sessionStorage cache of the unwrapped vault key (cleared on Lock/tab close;
+    // readable by other scripts on this origin while the vault is unlocked).
     sessionVaultKey: 'ras-vault-session',
     activeKey: 'ras-active',
     skipCaptureKey: 'ras-skip-capture',
@@ -93,8 +94,11 @@
   // Vault key management: device key by default, optional passphrase wrap
   // ------------------------------------------------------------------
   // The same AES-GCM vault key encrypts saved cookies. In passphrase mode it
-  // is stored wrapped under a PBKDF2-derived KEK; the unwrapped key is cached
-  // per tab session so reloads during account switches do not re-prompt.
+  // is wrapped under a PBKDF2-HMAC-SHA-256 KEK (600,000 iterations, 16-byte salt);
+  // the unwrapped key is held in closure memory and cached in sessionStorage
+  // (ras-vault-session) so reloads during account switches do not re-prompt.
+  // Other scripts on reddit.com can read sessionStorage while unlocked, so Lock
+  // clears both the cache and the in-memory key.
   const VAULT_VERSION = 2;
   const VAULT_CHECK = 'ras-vault-key-check';
   const encoder = new TextEncoder();
@@ -1297,7 +1301,7 @@
     ui.authTitle.textContent = mode === 'unlock' ? 'Unlock vault'
       : mode === 'enable' ? 'Enable passphrase' : 'Change passphrase';
     ui.authHint.textContent = mode === 'unlock'
-      ? 'Enter your passphrase. It is never stored; the vault stays unlocked for this tab until you lock it or close the tab.'
+      ? `Enter your passphrase. It is never stored; the unwrapped key is cached in this tab's sessionStorage until you lock it or close the tab, and other scripts on reddit.com can read it while unlocked.`
       : mode === 'enable'
         ? `At least ${CONFIG.minPassphraseLength} characters. The passphrase is never stored; losing it requires resetting the vault.`
         : `Enter the current passphrase and a new one (at least ${CONFIG.minPassphraseLength} characters).`;
@@ -1370,7 +1374,7 @@
     ui.note.textContent = isPassphraseMode()
       ? (locked
         ? 'Saved sessions are encrypted and locked. Metadata and live browser cookies are not protected by this vault.'
-        : 'Saved sessions are encrypted with a passphrase-derived key. Profile metadata and live browser cookies are not protected.')
+        : 'Saved sessions are encrypted with a passphrase-derived key. The unlocked key is cached in sessionStorage for this tab; profile metadata and live browser cookies are not protected.')
       : 'Saved sessions are encrypted with a key stored in this manager. This hides tokens from casual inspection, not from full access to this browser profile.';
 
     if (showForm) {
